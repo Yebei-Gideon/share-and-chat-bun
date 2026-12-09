@@ -218,6 +218,11 @@ function handleDropdownOpenChange(msgId: string, open: boolean) {
   }
 }
 
+function handleTouchSheetSelect(item: ContextMenuItem) {
+  item.onSelect?.(new Event('select'))
+  touchSheetMessage.value = null
+}
+
 // Touch long-press handlers
 function handleTouchStart(event: TouchEvent, msg: ChatMessage) {
   const touch = event.touches[0]
@@ -623,7 +628,7 @@ onBeforeUnmount(() => {
               type="button"
               class="w-full flex items-center gap-3 px-4 py-3 text-left text-sm font-medium hover:bg-elevated active:bg-elevated transition-colors"
               :class="item.color === 'error' ? 'text-error' : 'text-highlighted'"
-              @click="() => { item.onSelect?.(new Event('select')); touchSheetMessage = null }"
+              @click="handleTouchSheetSelect(item)"
             >
               <UIcon
                 v-if="item.icon"
