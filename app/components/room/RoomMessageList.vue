@@ -32,6 +32,7 @@ const messagesContainerRef = ref<HTMLElement | null>(null)
 const downloadingFileId = ref<string | null>(null)
 const zippingMessageId = ref<string | null>(null)
 const highlightedMessageId = ref<string | null>(null)
+const activeDropdownMessageId = ref<string | null>(null)
 
 // Touch long-press state
 const touchSheetMessage = ref<ChatMessage | null>(null)
@@ -100,8 +101,8 @@ function showMessageInfo(msg: ChatMessage) {
   })
 }
 
-function getMessageMenuItems(msg: ChatMessage): (DropdownMenuItem | ContextMenuItem)[][] {
-  const primaryActions: (DropdownMenuItem | ContextMenuItem)[] = []
+function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
+  const primaryActions: ContextMenuItem[] = []
 
   if (!msg.isDeleted) {
     primaryActions.push({
@@ -127,14 +128,14 @@ function getMessageMenuItems(msg: ChatMessage): (DropdownMenuItem | ContextMenuI
     })
   }
 
-  const groups: (DropdownMenuItem | ContextMenuItem)[][] = []
+  const groups: ContextMenuItem[][] = []
   if (primaryActions.length > 0) {
     groups.push(primaryActions)
   }
 
   // Attachment actions
   if (!msg.isDeleted && msg.files && msg.files.length > 0) {
-    const fileActions: (DropdownMenuItem | ContextMenuItem)[] = []
+    const fileActions: ContextMenuItem[] = []
     if (msg.type === 'folder') {
       fileActions.push({
         label: `Download ZIP (${msg.files.length} files)`,
@@ -158,7 +159,7 @@ function getMessageMenuItems(msg: ChatMessage): (DropdownMenuItem | ContextMenuI
   }
 
   // Peer & metadata actions
-  const secondaryActions: (DropdownMenuItem | ContextMenuItem)[] = []
+  const secondaryActions: ContextMenuItem[] = []
   if (!isMyMessage(msg) && props.activeDmPeer?.id !== msg.senderId) {
     secondaryActions.push({
       label: `Direct Message @${msg.senderName}`,
@@ -190,6 +191,31 @@ function getMessageMenuItems(msg: ChatMessage): (DropdownMenuItem | ContextMenuI
   }
 
   return groups
+}
+
+// Memoized per message ID so Reka UI keeps stable references and anchor coordinates
+const menuItemsById = computed<Record<string, ContextMenuItem[][]>>(() => {
+  const map: Record<string, ContextMenuItem[][]> = {}
+  for (const msg of props.messages) {
+    map[msg.id] = buildMenuGroups(msg)
+  }
+  return map
+})
+
+function getContextItems(msgId: string): ContextMenuItem[][] {
+  return menuItemsById.value[msgId] ?? []
+}
+
+function getDropdownItems(msgId: string): DropdownMenuItem[][] {
+  return (menuItemsById.value[msgId] ?? []) as DropdownMenuItem[][]
+}
+
+function handleDropdownOpenChange(msgId: string, open: boolean) {
+  if (open) {
+    activeDropdownMessageId.value = msgId
+  } else if (activeDropdownMessageId.value === msgId) {
+    activeDropdownMessageId.value = null
+  }
 }
 
 // Touch long-press handlers
@@ -355,212 +381,221 @@ onBeforeUnmount(() => {
           <span>{{ formatMessageTimestamp(msg.timestamp) }}</span>
         </div>
 
-        <!-- Right-Click Context Menu (Desktop) + Long-Press (Touch) -->
-        <UContextMenu
-          :items="getMessageMenuItems(msg)"
-          :ui="{ content: 'rounded-none' }"
-        >
+        <!-- Bubble + Sibling Action Toolbar (never uses display:none so trigger anchor never resets to 0,0) -->
+        <div class="relative max-w-full">
+          <!-- Action Toolbar -->
           <div
-            class="relative px-4 py-2.5 rounded-none text-sm border select-text"
+            class="absolute -top-3.5 flex items-center bg-default text-highlighted border border-default z-10 divide-x divide-default transition-opacity"
             :class="[
-              isMyMessage(msg)
-                ? 'bg-primary text-white border-primary'
-                : 'bg-elevated/60 text-highlighted border-default'
+              isMyMessage(msg) ? 'left-0' : 'right-0',
+              activeDropdownMessageId === msg.id
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-100 pointer-events-auto sm:opacity-0 sm:pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto sm:group-focus-within:opacity-100 sm:group-focus-within:pointer-events-auto'
             ]"
-            @touchstart.passive="handleTouchStart($event, msg)"
-            @touchmove.passive="handleTouchMove"
-            @touchend="handleTouchEnd"
-            @touchcancel="handleTouchEnd"
           >
-            <!-- Action Toolbar (Always tappable on touch screens; hover/focus on desktop) -->
-            <div
-              class="absolute -top-3.5 flex sm:hidden sm:group-hover:flex sm:group-focus-within:flex items-center bg-default text-highlighted border border-default z-10 divide-x divide-default"
-              :class="[isMyMessage(msg) ? 'left-0' : 'right-0']"
+            <UButton
+              v-if="!msg.isDeleted"
+              icon="i-heroicons-arrow-uturn-left"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              class="rounded-none"
+              aria-label="Reply to message"
+              @click="startReply(msg)"
+            />
+
+            <UButton
+              v-if="isMyMessage(msg) && !msg.isDeleted"
+              icon="i-heroicons-trash"
+              color="error"
+              variant="ghost"
+              size="xs"
+              class="rounded-none"
+              aria-label="Delete message"
+              @click="emit('delete', msg.id)"
+            />
+
+            <UDropdownMenu
+              :items="getDropdownItems(msg.id)"
+              :ui="{ content: 'rounded-none' }"
+              @update:open="handleDropdownOpenChange(msg.id, $event)"
             >
               <UButton
-                v-if="!msg.isDeleted"
-                icon="i-heroicons-arrow-uturn-left"
+                icon="i-heroicons-ellipsis-horizontal"
                 color="neutral"
                 variant="ghost"
                 size="xs"
                 class="rounded-none"
-                aria-label="Reply to message"
-                @click="startReply(msg)"
+                aria-label="More message actions"
               />
+            </UDropdownMenu>
+          </div>
 
-              <UButton
-                v-if="isMyMessage(msg) && !msg.isDeleted"
-                icon="i-heroicons-trash"
-                color="error"
-                variant="ghost"
-                size="xs"
-                class="rounded-none"
-                aria-label="Delete message"
-                @click="emit('delete', msg.id)"
-              />
-
-              <UDropdownMenu
-                :items="getMessageMenuItems(msg)"
-                :ui="{ content: 'rounded-none' }"
-              >
-                <UButton
-                  icon="i-heroicons-ellipsis-horizontal"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  class="rounded-none"
-                  aria-label="More message actions"
-                />
-              </UDropdownMenu>
-            </div>
-
-            <!-- Reply Quote (Clickable to jump to original) -->
-            <button
-              v-if="msg.replyTo"
-              type="button"
-              class="w-full mb-2 px-2.5 py-1.5 rounded-none text-xs border-l-2 text-left block hover:opacity-85 transition-opacity"
+          <!-- Right-Click Context Menu -->
+          <UContextMenu
+            :items="getContextItems(msg.id)"
+            :ui="{ content: 'rounded-none' }"
+          >
+            <div
+              class="px-4 py-2.5 rounded-none text-sm border select-text"
               :class="[
                 isMyMessage(msg)
-                  ? 'bg-black/20 border-white text-white/95'
-                  : 'bg-default border-primary text-muted'
+                  ? 'bg-primary text-white border-primary'
+                  : 'bg-elevated/60 text-highlighted border-default'
               ]"
-              @click="scrollToMessage(msg.replyTo.id)"
+              @touchstart.passive="handleTouchStart($event, msg)"
+              @touchmove.passive="handleTouchMove"
+              @touchend="handleTouchEnd"
+              @touchcancel="handleTouchEnd"
             >
-              <span class="font-bold">@{{ msg.replyTo.senderName }}</span>: {{ msg.replyTo.content }}
-            </button>
+              <!-- Reply Quote (Clickable to jump to original) -->
+              <button
+                v-if="msg.replyTo"
+                type="button"
+                class="w-full mb-2 px-2.5 py-1.5 rounded-none text-xs border-l-2 text-left block hover:opacity-85 transition-opacity"
+                :class="[
+                  isMyMessage(msg)
+                    ? 'bg-black/20 border-white text-white/95'
+                    : 'bg-default border-primary text-muted'
+                ]"
+                @click="scrollToMessage(msg.replyTo.id)"
+              >
+                <span class="font-bold">@{{ msg.replyTo.senderName }}</span>: {{ msg.replyTo.content }}
+              </button>
 
-            <!-- Message Text -->
-            <p
-              v-if="msg.content"
-              class="whitespace-pre-wrap break-words leading-relaxed text-left"
-              :class="[msg.isDeleted ? 'italic opacity-70' : '']"
-            >
-              {{ msg.content }}
-            </p>
+              <!-- Message Text -->
+              <p
+                v-if="msg.content"
+                class="whitespace-pre-wrap break-words leading-relaxed text-left"
+                :class="[msg.isDeleted ? 'italic opacity-70' : '']"
+              >
+                {{ msg.content }}
+              </p>
 
-            <!-- Folder Attachment Card -->
-            <div
-              v-if="msg.type === 'folder' && msg.files && msg.files.length > 0"
-              class="mt-2.5 rounded-none border border-default bg-default text-highlighted max-w-xl divide-y divide-default"
-            >
-              <div class="flex items-center justify-between p-3 gap-3">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="p-2 border border-default bg-elevated text-secondary flex-shrink-0">
-                    <UIcon
-                      name="i-heroicons-folder"
-                      class="w-4 h-4"
-                    />
+              <!-- Folder Attachment Card -->
+              <div
+                v-if="msg.type === 'folder' && msg.files && msg.files.length > 0"
+                class="mt-2.5 rounded-none border border-default bg-default text-highlighted max-w-xl divide-y divide-default"
+              >
+                <div class="flex items-center justify-between p-3 gap-3">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="p-2 border border-default bg-elevated text-secondary flex-shrink-0">
+                      <UIcon
+                        name="i-heroicons-folder"
+                        class="w-4 h-4"
+                      />
+                    </div>
+                    <div class="text-left min-w-0">
+                      <h3 class="font-bold text-highlighted text-xs truncate">
+                        {{ getFolderName(msg.files) }}
+                      </h3>
+                      <p class="text-[11px] font-mono text-muted">
+                        {{ msg.files.length }} files • {{ formatBytes(getTotalFilesSize(msg.files)) }}
+                      </p>
+                    </div>
                   </div>
-                  <div class="text-left min-w-0">
-                    <h3 class="font-bold text-highlighted text-xs truncate">
-                      {{ getFolderName(msg.files) }}
-                    </h3>
-                    <p class="text-[11px] font-mono text-muted">
-                      {{ msg.files.length }} files • {{ formatBytes(getTotalFilesSize(msg.files)) }}
-                    </p>
+
+                  <div class="flex items-center gap-1 flex-shrink-0">
+                    <UButton
+                      icon="i-heroicons-arrow-down-tray"
+                      color="secondary"
+                      variant="soft"
+                      size="xs"
+                      class="rounded-none font-mono"
+                      :loading="zippingMessageId === msg.id"
+                      @click="handleDownloadFolderZip(msg.id, msg.files)"
+                    >
+                      ZIP
+                    </UButton>
+
+                    <UButton
+                      v-if="isMyMessage(msg) && !msg.isDeleted"
+                      icon="i-heroicons-trash"
+                      color="error"
+                      variant="ghost"
+                      size="xs"
+                      class="rounded-none"
+                      aria-label="Delete folder message"
+                      @click="emit('delete', msg.id)"
+                    />
                   </div>
                 </div>
 
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <UButton
-                    icon="i-heroicons-arrow-down-tray"
-                    color="secondary"
-                    variant="soft"
-                    size="xs"
-                    class="rounded-none font-mono"
-                    :loading="zippingMessageId === msg.id"
-                    @click="handleDownloadFolderZip(msg.id, msg.files)"
+                <div class="max-h-36 overflow-y-auto divide-y divide-default text-xs text-left">
+                  <div
+                    v-for="(file, idx) in msg.files"
+                    :key="file.id || idx"
+                    class="flex items-center justify-between py-1.5 px-3 hover:bg-elevated/50"
                   >
-                    ZIP
-                  </UButton>
-
-                  <UButton
-                    v-if="isMyMessage(msg) && !msg.isDeleted"
-                    icon="i-heroicons-trash"
-                    color="error"
-                    variant="ghost"
-                    size="xs"
-                    class="rounded-none"
-                    aria-label="Delete folder message"
-                    @click="emit('delete', msg.id)"
-                  />
+                    <span class="font-mono text-[11px] text-toned truncate pr-2">
+                      {{ file.relativePath || file.name }}
+                    </span>
+                    <span class="font-mono text-muted text-[11px] flex-shrink-0">
+                      {{ formatBytes(file.size) }}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              <div class="max-h-36 overflow-y-auto divide-y divide-default text-xs text-left">
+              <!-- File Attachment Cards -->
+              <div
+                v-else-if="msg.type === 'file' && msg.files && msg.files.length > 0"
+                class="mt-2.5 grid grid-cols-1 gap-1.5 max-w-xl"
+              >
                 <div
                   v-for="(file, idx) in msg.files"
                   :key="file.id || idx"
-                  class="flex items-center justify-between py-1.5 px-3 hover:bg-elevated/50"
+                  class="flex items-center justify-between gap-3 p-2.5 rounded-none border border-default bg-default text-highlighted hover:border-primary transition-colors"
                 >
-                  <span class="font-mono text-[11px] text-toned truncate pr-2">
-                    {{ file.relativePath || file.name }}
-                  </span>
-                  <span class="font-mono text-muted text-[11px] flex-shrink-0">
-                    {{ formatBytes(file.size) }}
-                  </span>
-                </div>
-              </div>
-            </div>
+                  <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div class="p-2 border border-default bg-elevated text-primary flex-shrink-0">
+                      <UIcon
+                        :name="getFileIcon(file.name, file.type)"
+                        class="w-4 h-4"
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1 text-left">
+                      <p
+                        class="text-xs font-semibold truncate text-highlighted"
+                        :title="file.name"
+                      >
+                        {{ file.name }}
+                      </p>
+                      <p class="text-[11px] font-mono text-muted truncate">
+                        {{ formatBytes(file.size) }}
+                      </p>
+                    </div>
+                  </div>
 
-            <!-- File Attachment Cards -->
-            <div
-              v-else-if="msg.type === 'file' && msg.files && msg.files.length > 0"
-              class="mt-2.5 grid grid-cols-1 gap-1.5 max-w-xl"
-            >
-              <div
-                v-for="(file, idx) in msg.files"
-                :key="file.id || idx"
-                class="flex items-center justify-between gap-3 p-2.5 rounded-none border border-default bg-default text-highlighted hover:border-primary transition-colors"
-              >
-                <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                  <div class="p-2 border border-default bg-elevated text-primary flex-shrink-0">
-                    <UIcon
-                      :name="getFileIcon(file.name, file.type)"
-                      class="w-4 h-4"
+                  <div class="flex items-center gap-1 flex-shrink-0">
+                    <UButton
+                      icon="i-heroicons-arrow-down-tray"
+                      color="primary"
+                      variant="soft"
+                      size="xs"
+                      class="rounded-none font-mono"
+                      :loading="downloadingFileId === file.id"
+                      @click="handleDownloadSingleFile(file)"
+                    >
+                      Save
+                    </UButton>
+
+                    <UButton
+                      v-if="isMyMessage(msg) && !msg.isDeleted"
+                      icon="i-heroicons-trash"
+                      color="error"
+                      variant="ghost"
+                      size="xs"
+                      class="rounded-none"
+                      aria-label="Delete file message"
+                      @click="emit('delete', msg.id)"
                     />
                   </div>
-                  <div class="min-w-0 flex-1 text-left">
-                    <p
-                      class="text-xs font-semibold truncate text-highlighted"
-                      :title="file.name"
-                    >
-                      {{ file.name }}
-                    </p>
-                    <p class="text-[11px] font-mono text-muted truncate">
-                      {{ formatBytes(file.size) }}
-                    </p>
-                  </div>
-                </div>
-
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <UButton
-                    icon="i-heroicons-arrow-down-tray"
-                    color="primary"
-                    variant="soft"
-                    size="xs"
-                    class="rounded-none font-mono"
-                    :loading="downloadingFileId === file.id"
-                    @click="handleDownloadSingleFile(file)"
-                  >
-                    Save
-                  </UButton>
-
-                  <UButton
-                    v-if="isMyMessage(msg) && !msg.isDeleted"
-                    icon="i-heroicons-trash"
-                    color="error"
-                    variant="ghost"
-                    size="xs"
-                    class="rounded-none"
-                    aria-label="Delete file message"
-                    @click="emit('delete', msg.id)"
-                  />
                 </div>
               </div>
             </div>
-          </div>
-        </UContextMenu>
+          </UContextMenu>
+        </div>
       </div>
     </article>
 
@@ -578,7 +613,7 @@ onBeforeUnmount(() => {
           class="divide-y divide-default border border-default"
         >
           <div
-            v-for="(group, gIdx) in getMessageMenuItems(touchSheetMessage)"
+            v-for="(group, gIdx) in getContextItems(touchSheetMessage.id)"
             :key="gIdx"
             class="divide-y divide-default"
           >
