@@ -1,0 +1,28 @@
+# docker-compose.yml
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      NITRO_HOST: 0.0.0.0
+      NITRO_PORT: 3000
+      NUXT_PUBLIC_SIGNALING_URL: ws://localhost:3001
+      NUXT_TURN_URLS: ${NUXT_TURN_URLS:-}
+      NUXT_TURN_USERNAME: ${NUXT_TURN_USERNAME:-}
+      NUXT_TURN_CREDENTIAL: ${NUXT_TURN_CREDENTIAL:-}
+    depends_on:
+      - signaling
+
+  signaling:
+    build:
+      context: .
+      dockerfile: signaling/Dockerfile
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
