@@ -1,7 +1,7 @@
 <!-- app/pages/room/[id].vue -->
 <script setup lang="ts">
 import type { ContextMenuItem } from '@nuxt/ui'
-import { useClipboard, useMagicKeys, whenever } from '@vueuse/core'
+import { useActiveElement, useClipboard, useMagicKeys, whenever } from '@vueuse/core'
 import type { ChatMessage, ReplyTarget, SavedRoom, User } from '~/types/chat'
 import { getOrCreateUserProfile } from '~/utils/storage'
 
@@ -12,6 +12,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const requestUrl = useRequestURL()
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
@@ -33,24 +34,36 @@ const initialMode = computed<'open' | 'approval'>(() =>
   route.query.mode === 'open' ? 'open' : 'approval'
 )
 
-const p2p = useP2P(roomSlug, currentUser, {
+const {
+  messages,
+  connectedPeers,
+  pendingKnocks,
+  typingUsernames,
+  typingUserIds,
+  activeTransfers,
+  admissionState,
+  denialReason,
+  isHost,
+  roomLocked,
+  roomAccessMode,
+  activeDmPeer,
+  localFingerprint,
+  selectDmPeer,
+  selectDmPeerById,
+  sendTextMessage,
+  sendFilesAndMessage,
+  sendTyping,
+  deleteMessage,
+  approvePeer,
+  denyPeer,
+  kickPeer,
+  toggleRoomLock,
+  setRoomAccessMode,
+  leaveCurrentRoom
+} = useP2P(roomSlug, currentUser, {
   createAsHost,
   accessMode: initialMode
 })
-
-const messages = computed(() => p2p.messages.value)
-const connectedPeers = computed(() => p2p.connectedPeers.value)
-const pendingKnocks = computed(() => p2p.pendingKnocks.value)
-const typingUsernames = computed(() => p2p.typingUsernames.value)
-const typingUserIds = computed(() => p2p.typingUserIds.value)
-const activeTransfers = computed(() => p2p.activeTransfers.value)
-const admissionState = computed(() => p2p.admissionState.value)
-const denialReason = computed(() => p2p.denialReason.value)
-const isHost = computed(() => p2p.isHost.value)
-const roomLocked = computed(() => p2p.roomLocked.value)
-const roomAccessMode = computed(() => p2p.roomAccessMode.value)
-const activeDmPeer = computed(() => p2p.activeDmPeer.value)
-const localFingerprint = computed(() => p2p.localFingerprint.value)
 
 const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
 const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => [])
@@ -65,9 +78,9 @@ watch(requestedDmPeerId, async (targetId) => {
   if (!targetId)
     return
   if (targetId === '__ROOM__') {
-    await p2p.selectDmPeer(null)
+    await selectDmPeer(null)
   } else {
-    await p2p.selectDmPeerById(targetId)
+    await selectDmPeerById(targetId)
   }
   requestedDmPeerId.value = null
 })
@@ -84,18 +97,20 @@ const showInspectorBento = ref(true)
 const searchInputWrapperRef = ref<HTMLElement | null>(null)
 
 const { copy, copied } = useClipboard()
+const activeElement = useActiveElement()
+const keys = useMagicKeys()
 
-if (import.meta.client) {
-  const keys = useMagicKeys()
-  const slashKey = keys['/']
-  if (slashKey) {
-    whenever(slashKey, () => {
-      const tag = document.activeElement?.tagName.toLowerCase()
-      if (tag === 'input' || tag === 'textarea')
-        return
-      searchInputWrapperRef.value?.querySelector('input')?.focus()
-    })
-  }
+const isInputFocused = computed(() => {
+  const tag = activeElement.value?.tagName.toLowerCase()
+  return tag === 'input' || tag === 'textarea' || activeElement.value?.isContentEditable
+})
+
+if (keys['/']) {
+  whenever(keys['/'], () => {
+    if (isInputFocused.value)
+      return
+    searchInputWrapperRef.value?.querySelector('input')?.focus()
+  })
 }
 
 const filteredMessages = computed(() => {
@@ -134,9 +149,7 @@ watch(admissionState, (state) => {
 })
 
 async function handleCopyInvite() {
-  if (!import.meta.client)
-    return
-  const url = `${window.location.origin}/room/${roomSlug.value}`
+  const url = `${requestUrl.origin}/room/${roomSlug.value}`
   await copy(url)
   toast.add({
     title: 'Invite link copied',
@@ -148,7 +161,7 @@ async function handleCopyInvite() {
 
 function handleLeaveRoom() {
   const leftSlug = roomSlug.value
-  savedRooms.value = p2p.leaveCurrentRoom()
+  savedRooms.value = leaveCurrentRoom()
   toast.add({
     title: `Left #${leftSlug}`,
     description: 'Disconnected from room.',
@@ -160,12 +173,12 @@ function handleLeaveRoom() {
 }
 
 async function handleSendText(content: string) {
-  await p2p.sendTextMessage(content, undefined, 'text', replyingTo.value)
+  await sendTextMessage(content, undefined, 'text', replyingTo.value)
   replyingTo.value = null
 }
 
 async function handleSendFiles(payload: { files: File[], caption: string, isFolder: boolean }) {
-  await p2p.sendFilesAndMessage(payload.files, payload.caption, payload.isFolder, replyingTo.value)
+  await sendFilesAndMessage(payload.files, payload.caption, payload.isFolder, replyingTo.value)
   replyingTo.value = null
 }
 
@@ -175,7 +188,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
       {
         label: activeDmPeer.value?.id === peer.id ? 'Return to Room Chat' : `Direct Message @${peer.username}`,
         icon: 'i-heroicons-lock-closed',
-        onSelect: () => p2p.selectDmPeer(activeDmPeer.value?.id === peer.id ? null : peer)
+        onSelect: () => selectDmPeer(activeDmPeer.value?.id === peer.id ? null : peer)
       },
       {
         label: 'Copy Key Fingerprint',
@@ -202,7 +215,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
         label: `Remove ${peer.username}`,
         icon: 'i-heroicons-no-symbol',
         color: 'error',
-        onSelect: () => p2p.kickPeer(peer.id)
+        onSelect: () => kickPeer(peer.id)
       }
     ])
   }
@@ -280,7 +293,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
             variant="soft"
             size="xs"
             class="rounded-none font-mono"
-            @click="p2p.selectDmPeer(null)"
+            @click="selectDmPeer(null)"
           >
             <span class="hidden sm:inline">Back to #{{ roomSlug }}</span>
           </UButton>
@@ -469,8 +482,8 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
             <RoomPendingQueue
               v-if="isHost"
               :pending-knocks="pendingKnocks"
-              @approve="p2p.approvePeer"
-              @deny="p2p.denyPeer"
+              @approve="approvePeer"
+              @deny="denyPeer"
             />
 
             <RoomPeerBar
@@ -479,8 +492,8 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
               :active-dm-peer="activeDmPeer"
               :is-host="isHost"
               :typing-usernames="typingUsernames"
-              @select="p2p.selectDmPeer"
-              @kick-peer="p2p.kickPeer"
+              @select="selectDmPeer"
+              @kick-peer="kickPeer"
             />
 
             <RoomTransferHud :transfers="activeTransfers" />
@@ -492,8 +505,8 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
               :active-dm-peer="activeDmPeer"
               :typing-usernames="typingUsernames"
               @reply="replyingTo = $event"
-              @delete="p2p.deleteMessage"
-              @dm-user="p2p.selectDmPeerById"
+              @delete="deleteMessage"
+              @dm-user="selectDmPeerById"
             />
 
             <RoomComposer
@@ -504,7 +517,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
               @send-text="handleSendText"
               @send-files="handleSendFiles"
               @cancel-reply="replyingTo = null"
-              @typing="p2p.sendTyping"
+              @typing="sendTyping"
             />
           </div>
 
@@ -590,7 +603,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
                     type="button"
                     class="w-full p-2.5 border text-left transition-colors flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-primary"
                     :class="activeDmPeer?.id === peer.id ? 'border-secondary bg-secondary/10' : 'border-default bg-default hover:border-primary'"
-                    @click="p2p.selectDmPeer(activeDmPeer?.id === peer.id ? null : peer)"
+                    @click="selectDmPeer(activeDmPeer?.id === peer.id ? null : peer)"
                   >
                     <div class="flex items-center gap-2 min-w-0">
                       <UAvatar
@@ -633,11 +646,11 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
           :room-access-mode="roomAccessMode"
           :pending-knocks="pendingKnocks"
           :connected-peers="connectedPeers"
-          @toggle-lock="p2p.toggleRoomLock"
-          @set-access-mode="p2p.setRoomAccessMode"
-          @approve-peer="p2p.approvePeer"
-          @deny-peer="p2p.denyPeer"
-          @kick-peer="p2p.kickPeer"
+          @toggle-lock="toggleRoomLock"
+          @set-access-mode="setRoomAccessMode"
+          @approve-peer="approvePeer"
+          @deny-peer="denyPeer"
+          @kick-peer="kickPeer"
         />
 
         <RoomSecurityModal

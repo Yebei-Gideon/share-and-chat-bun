@@ -1,6 +1,6 @@
 <!-- app/pages/index.vue -->
 <script setup lang="ts">
-import { useClipboard, useMagicKeys, useTimeAgo, whenever } from '@vueuse/core'
+import { formatTimeAgo, useActiveElement, useClipboard, useMagicKeys, whenever } from '@vueuse/core'
 import type { SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
 import { AVATAR_PROVIDERS, fetchRandomUsername } from '~/utils/identity'
@@ -17,6 +17,7 @@ definePageMeta({
 
 const router = useRouter()
 const toast = useToast()
+const requestUrl = useRequestURL()
 
 const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
 const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms())
@@ -37,15 +38,19 @@ const isShufflingIdentity = ref(false)
 const { copy, copied } = useClipboard()
 const copiedRoomId = ref<string | null>(null)
 
+const activeElement = useActiveElement()
 const keys = useMagicKeys()
-const slashKey = keys['/']
-if (slashKey) {
-  whenever(slashKey, () => {
-    const activeTag = document.activeElement?.tagName.toLowerCase()
-    if (activeTag === 'input' || activeTag === 'textarea')
+
+const isInputFocused = computed(() => {
+  const tag = activeElement.value?.tagName.toLowerCase()
+  return tag === 'input' || tag === 'textarea' || activeElement.value?.isContentEditable
+})
+
+if (keys['/']) {
+  whenever(keys['/'], () => {
+    if (isInputFocused.value)
       return
-    const inputEl = joinInputContainerRef.value?.querySelector('input')
-    inputEl?.focus()
+    joinInputContainerRef.value?.querySelector('input')?.focus()
   })
 }
 
@@ -114,9 +119,7 @@ function handleQuickCreate() {
 }
 
 async function copyRoomInvite(roomId: string) {
-  if (!import.meta.client)
-    return
-  const url = `${window.location.origin}/room/${roomId}`
+  const url = `${requestUrl.origin}/room/${roomId}`
   await copy(url)
   copiedRoomId.value = roomId
   toast.add({
@@ -128,7 +131,7 @@ async function copyRoomInvite(roomId: string) {
 }
 
 function formatJoinedAgo(timestamp: number) {
-  return useTimeAgo(timestamp).value
+  return formatTimeAgo(new Date(timestamp))
 }
 </script>
 

@@ -1,4 +1,6 @@
 // app/utils/chat.ts
+import { formatDate } from '@vueuse/core'
+
 export function formatMessageTimestamp(isoString: string): string {
   if (!isoString)
     return ''
@@ -8,12 +10,10 @@ export function formatMessageTimestamp(isoString: string): string {
     return ''
 
   const now = new Date()
-  const isToday = date.toDateString() === now.toDateString()
-  const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const timeStr = formatDate(date, 'HH:mm')
 
-  if (isToday)
+  if (date.toDateString() === now.toDateString())
     return `Today at ${timeStr}`
 
-  const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  return `${dateStr} at ${timeStr}`
+  return `${formatDate(date, 'MMM D')} at ${timeStr}`
 }

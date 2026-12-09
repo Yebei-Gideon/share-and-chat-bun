@@ -1,7 +1,7 @@
 <!-- app/components/room/RoomMessageList.vue -->
 <script setup lang="ts">
 import type { ContextMenuItem, DropdownMenuItem } from '@nuxt/ui'
-import { useClipboard } from '@vueuse/core'
+import { useClipboard, useTimeoutFn, useVibrate } from '@vueuse/core'
 import type { ChatMessage, FileItem, ReplyTarget, User } from '~/types/chat'
 import { formatMessageTimestamp } from '~/utils/chat'
 import {
@@ -28,6 +28,7 @@ const emit = defineEmits<{
 
 const toast = useToast()
 const { copy } = useClipboard()
+const { vibrate } = useVibrate({ pattern: [25] })
 
 const messagesContainerRef = ref<HTMLElement | null>(null)
 const downloadingFileId = ref<string | null>(null)
@@ -35,10 +36,22 @@ const zippingMessageId = ref<string | null>(null)
 const highlightedMessageId = ref<string | null>(null)
 const activeDropdownMessageId = ref<string | null>(null)
 
+const { start: startHighlightTimer } = useTimeoutFn(() => {
+  highlightedMessageId.value = null
+}, 1600, { immediate: false })
+
 // Touch long-press state
 const touchSheetMessage = ref<ChatMessage | null>(null)
-let longPressTimer: ReturnType<typeof setTimeout> | null = null
+const pendingLongPressMsg = ref<ChatMessage | null>(null)
 let touchStartPos = { x: 0, y: 0 }
+
+const { start: startLongPress, stop: cancelLongPress } = useTimeoutFn(() => {
+  if (!pendingLongPressMsg.value)
+    return
+  vibrate()
+  touchSheetMessage.value = pendingLongPressMsg.value
+  pendingLongPressMsg.value = null
+}, 450, { immediate: false })
 
 watch(
   () => [props.messages.length, props.typingUsernames?.length ?? 0],
@@ -63,8 +76,7 @@ function isMessageAlertingMe(msg: ChatMessage): boolean {
     : undefined
   const isReplyToMyMessage = original?.senderId === props.currentUser.id
   const match = evaluateMessageNotification(msg, props.currentUser, {
-    isReplyToMyMessage,
-    ignoreMuteSettings: true
+    isReplyToMyMessage
   })
   return match.shouldNotify && match.reason !== 'dm'
 }
@@ -125,11 +137,7 @@ function scrollToMessage(targetId: string) {
   }
   el.scrollIntoView({ behavior: 'smooth', block: 'center' })
   highlightedMessageId.value = targetId
-  setTimeout(() => {
-    if (highlightedMessageId.value === targetId) {
-      highlightedMessageId.value = null
-    }
-  }, 1600)
+  startHighlightTimer()
 }
 
 function showMessageInfo(msg: ChatMessage) {
@@ -173,7 +181,6 @@ function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
     groups.push(primaryActions)
   }
 
-  // Attachment actions
   if (!msg.isDeleted && msg.files && msg.files.length > 0) {
     const fileActions: ContextMenuItem[] = []
     if (msg.type === 'folder') {
@@ -198,7 +205,6 @@ function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
     groups.push(fileActions)
   }
 
-  // Peer & metadata actions
   const secondaryActions: ContextMenuItem[] = []
   if (!isMyMessage(msg) && props.activeDmPeer?.id !== msg.senderId) {
     secondaryActions.push({
@@ -262,43 +268,30 @@ function handleTouchSheetSelect(item: ContextMenuItem) {
   touchSheetMessage.value = null
 }
 
-// Touch long-press handlers
 function handleTouchStart(event: TouchEvent, msg: ChatMessage) {
   const touch = event.touches[0]
   if (!touch)
     return
   touchStartPos = { x: touch.clientX, y: touch.clientY }
-
-  if (longPressTimer)
-    clearTimeout(longPressTimer)
-
-  longPressTimer = setTimeout(() => {
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(25)
-    }
-    touchSheetMessage.value = msg
-  }, 450)
+  pendingLongPressMsg.value = msg
+  startLongPress()
 }
 
 function handleTouchMove(event: TouchEvent) {
-  if (!longPressTimer)
+  if (!pendingLongPressMsg.value)
     return
   const touch = event.touches[0]
   if (!touch)
     return
-  const dx = Math.abs(touch.clientX - touchStartPos.x)
-  const dy = Math.abs(touch.clientY - touchStartPos.y)
-  if (dx > 10 || dy > 10) {
-    clearTimeout(longPressTimer)
-    longPressTimer = null
+  if (Math.abs(touch.clientX - touchStartPos.x) > 10 || Math.abs(touch.clientY - touchStartPos.y) > 10) {
+    pendingLongPressMsg.value = null
+    cancelLongPress()
   }
 }
 
 function handleTouchEnd() {
-  if (longPressTimer) {
-    clearTimeout(longPressTimer)
-    longPressTimer = null
-  }
+  pendingLongPressMsg.value = null
+  cancelLongPress()
 }
 
 async function handleDownloadSingleFile(file: FileItem) {
@@ -343,11 +336,6 @@ function getFolderName(files: FileItem[]): string {
 function getTotalFilesSize(files: FileItem[]): number {
   return files.reduce((acc, f) => acc + f.size, 0)
 }
-
-onBeforeUnmount(() => {
-  if (longPressTimer)
-    clearTimeout(longPressTimer)
-})
 </script>
 
 <template>

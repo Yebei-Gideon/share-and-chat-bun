@@ -1,5 +1,6 @@
 // app/composables/p2p/useP2PSignaling.ts
-import type { AdmissionState, RoomAccessMode, UseP2POptions, User } from '~/types/chat'
+import { tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
+import type { AdmissionState, ChatMessage, RoomAccessMode, UseP2POptions, User } from '~/types/chat'
 import {
   decryptJsonPayload,
   deriveSharedAesKey,
@@ -15,6 +16,8 @@ import type {
 import { ICE_SERVERS, MAX_BUFFERED_AMOUNT } from './types'
 import { p2pLog, sendEncryptedToSession } from './utils'
 
+type FileStartPayload = Extract<EncryptedDataPayload, { type: 'file-start' }>
+
 export function useP2PSignaling(deps: {
   peers: Map<string, PeerSession>
   getRoomId: () => string
@@ -25,11 +28,11 @@ export function useP2PSignaling(deps: {
   clearPeerTyping: (userId: string) => void
   clearTypingState: () => void
   clearTransfers: () => void
-  onHistorySync: (session: PeerSession, roomId: string, messages: any[]) => Promise<void>
-  onIncomingChat: (session: PeerSession, message: any) => Promise<void>
+  onHistorySync: (session: PeerSession, roomId: string, messages: ChatMessage[]) => Promise<void>
+  onIncomingChat: (session: PeerSession, message: ChatMessage) => Promise<void>
   onIncomingTyping: (session: PeerSession, roomId: string, context: string, isTyping: boolean) => void
   onIncomingDelete: (messageId: string) => Promise<void>
-  onFileStart: (session: PeerSession, data: any) => void
+  onFileStart: (session: PeerSession, data: FileStartPayload) => void
   onIncomingBinaryChunk: (session: PeerSession, rawBuffer: ArrayBuffer) => Promise<void>
   onFileEnd: (transferId: string) => Promise<void>
 }) {
@@ -47,10 +50,15 @@ export function useP2PSignaling(deps: {
   const localFingerprint = ref('')
 
   let ws: WebSocket | null = null
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let localKeys: Awaited<ReturnType<typeof generateEphemeralKeys>> | null = null
   let rtcConfig: RTCConfiguration = ICE_SERVERS
-  let isUnmounting = false
+  let isDisposed = false
+
+  const { start: scheduleReconnect, stop: cancelReconnect } = useTimeoutFn(
+    () => connectRoom(),
+    3000,
+    { immediate: false }
+  )
 
   async function resolveIceConfig() {
     try {
@@ -361,14 +369,10 @@ export function useP2PSignaling(deps: {
   }
 
   async function connectRoom() {
-    if (import.meta.server || isUnmounting)
+    if (import.meta.server || isDisposed)
       return
 
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
-
+    cancelReconnect()
     cleanupPeers()
     deps.clearTypingState()
     deps.clearTransfers()
@@ -432,10 +436,8 @@ export function useP2PSignaling(deps: {
     }
 
     ws.onclose = () => {
-      if (!isUnmounting && admissionState.value !== 'denied' && admissionState.value !== 'kicked') {
-        reconnectTimer = setTimeout(() => {
-          connectRoom()
-        }, 3000)
+      if (!isDisposed && admissionState.value !== 'denied' && admissionState.value !== 'kicked') {
+        scheduleReconnect()
       }
     }
 
@@ -654,12 +656,13 @@ export function useP2PSignaling(deps: {
   }
 
   function dispose() {
-    isUnmounting = true
-    if (reconnectTimer)
-      clearTimeout(reconnectTimer)
+    isDisposed = true
+    cancelReconnect()
     ws?.close()
     cleanupPeers()
   }
+
+  tryOnScopeDispose(dispose)
 
   return {
     connectedPeers,

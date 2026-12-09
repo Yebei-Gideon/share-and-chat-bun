@@ -1,5 +1,4 @@
 // app/utils/identity.ts
-
 export interface AvatarProviderOption {
   id: string
   label: string
@@ -146,19 +145,17 @@ function capitalize(word: string): string {
 }
 
 /**
- * Fetches a random username from public APIs (RandomUser & Datamuse) with fast timeout
+ * Fetches a random username from public APIs (Datamuse & RandomUser) with fast timeout
  * and seamless local fallback.
  */
 export async function fetchRandomUsername(): Promise<{ username: string, source: string }> {
   // 1. Try Datamuse public word-association API (adjective + noun)
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 2200)
+    const signal = AbortSignal.timeout(2200)
     const [adjRes, nounRes] = await Promise.all([
-      fetch('https://api.datamuse.com/words?rel_jjb=future&max=30', { signal: controller.signal }),
-      fetch('https://api.datamuse.com/words?ml=spacecraft&max=30', { signal: controller.signal })
+      fetch('https://api.datamuse.com/words?rel_jjb=future&max=30', { signal }),
+      fetch('https://api.datamuse.com/words?ml=spacecraft&max=30', { signal })
     ])
-    clearTimeout(timer)
 
     if (adjRes.ok && nounRes.ok) {
       const adjs = (await adjRes.json()) as Array<{ word: string }>
@@ -179,10 +176,9 @@ export async function fetchRandomUsername(): Promise<{ username: string, source:
 
   // 2. Try RandomUser.me public login username API
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 2200)
-    const res = await fetch('https://randomuser.me/api/?inc=login&noinfo', { signal: controller.signal })
-    clearTimeout(timer)
+    const res = await fetch('https://randomuser.me/api/?inc=login&noinfo', {
+      signal: AbortSignal.timeout(2200)
+    })
 
     if (res.ok) {
       const json = (await res.json()) as { results?: Array<{ login?: { username?: string } }> }

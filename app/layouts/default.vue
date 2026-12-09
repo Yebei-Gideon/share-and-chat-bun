@@ -1,6 +1,7 @@
 <!-- app/layouts/default.vue -->
 <script setup lang="ts">
 import type { RadioGroupItem } from '@nuxt/ui'
+import { useEventListener } from '@vueuse/core'
 import type { SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
 import {
@@ -40,7 +41,7 @@ async function refreshVaultStats() {
   vaultStats.value = await getStorageUsage()
 }
 
-function handleStorageSync(event: StorageEvent) {
+useEventListener(window, 'storage', (event: StorageEvent) => {
   if (event.key === 'p2p_e2ee_profile' && event.newValue) {
     try {
       currentUser.value = JSON.parse(event.newValue) as User
@@ -50,19 +51,12 @@ function handleStorageSync(event: StorageEvent) {
   } else if (event.key === 'p2p_saved_rooms') {
     savedRooms.value = getSavedRooms()
   }
-}
+})
 
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
   await refreshVaultStats()
-  window.addEventListener('storage', handleStorageSync)
-})
-
-onBeforeUnmount(() => {
-  if (import.meta.client) {
-    window.removeEventListener('storage', handleStorageSync)
-  }
 })
 
 function sanitizeSlug(raw: string): string {

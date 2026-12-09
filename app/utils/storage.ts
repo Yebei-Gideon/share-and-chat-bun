@@ -1,4 +1,5 @@
 // app/utils/storage.ts
+import { useLocalStorage } from '@vueuse/core'
 import type { ChatMessage, SavedRoom, StoredFileRecord, User } from '~/types/chat'
 import { generateLocalRandomUsername } from '~/utils/identity'
 
@@ -13,35 +14,72 @@ const FILES_STORE = 'files'
 
 const COLORS = ['indigo', 'cyan', 'violet', 'emerald', 'amber', 'rose', 'blue', 'teal']
 
-export function getOrCreateUserProfile(): User {
+function createDefaultUser(): User {
   if (import.meta.server) {
     return { id: '', username: 'Guest', avatarColor: 'indigo', avatarUrl: '' }
   }
-
-  const raw = localStorage.getItem(PROFILE_KEY)
-  if (raw) {
-    try {
-      return JSON.parse(raw) as User
-    } catch {
-      // Regenerate below
-    }
-  }
-
   const color = COLORS[Math.floor(Math.random() * COLORS.length)] ?? 'indigo'
   const name = generateLocalRandomUsername()
-  const user: User = {
+  return {
     id: crypto.randomUUID(),
     username: name,
     avatarColor: color,
     avatarUrl: `https://api.dicebear.com/9.x/thumbs/svg?seed=${encodeURIComponent(name)}`
   }
+}
 
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(user))
-  return user
+function createDefaultRooms(): SavedRoom[] {
+  return [
+    { id: 'general', name: 'general', role: 'member', accessMode: 'open', joinedAt: Date.now() }
+  ]
+}
+
+// Shared reactive VueUse localStorage refs (auto-sync across tabs & handle JSON serialization)
+let profileStorage: Ref<User> | null = null
+let roomsStorage: Ref<SavedRoom[]> | null = null
+let roomWipeCutoffsStorage: Ref<Record<string, number>> | null = null
+let globalWipeCutoffStorage: Ref<number> | null = null
+
+export function useProfileStorage(): Ref<User> {
+  if (import.meta.server) {
+    return ref(createDefaultUser())
+  }
+  profileStorage ??= useLocalStorage<User>(PROFILE_KEY, createDefaultUser, {
+    mergeDefaults: true
+  })
+  return profileStorage
+}
+
+export function useSavedRoomsStorage(): Ref<SavedRoom[]> {
+  if (import.meta.server) {
+    return ref([])
+  }
+  roomsStorage ??= useLocalStorage<SavedRoom[]>(ROOMS_KEY, createDefaultRooms)
+  return roomsStorage
+}
+
+function useWipeCutoffsStorage() {
+  if (import.meta.server) {
+    return {
+      roomCutoffs: ref<Record<string, number>>({}),
+      globalCutoff: ref(0)
+    }
+  }
+  roomWipeCutoffsStorage ??= useLocalStorage<Record<string, number>>(WIPE_CUTOFFS_KEY, {})
+  globalWipeCutoffStorage ??= useLocalStorage<number>(GLOBAL_WIPE_KEY, 0)
+  return {
+    roomCutoffs: roomWipeCutoffsStorage,
+    globalCutoff: globalWipeCutoffStorage
+  }
+}
+
+export function getOrCreateUserProfile(): User {
+  return useProfileStorage().value
 }
 
 export function updateUserProfile(updates: Partial<User>): User {
-  const current = getOrCreateUserProfile()
+  const store = useProfileStorage()
+  const current = store.value
   const nextUsername = updates.username?.trim() || current.username
   const nextAvatarUrl = updates.avatarUrl !== undefined
     ? updates.avatarUrl
@@ -55,76 +93,50 @@ export function updateUserProfile(updates: Partial<User>): User {
     username: nextUsername,
     avatarUrl: nextAvatarUrl
   }
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(updated))
+  store.value = updated
   return updated
 }
 
 export function getSavedRooms(): SavedRoom[] {
-  if (import.meta.server)
-    return []
-  const raw = localStorage.getItem(ROOMS_KEY)
-  if (!raw) {
-    const defaults: SavedRoom[] = [
-      { id: 'general', name: 'general', role: 'member', accessMode: 'open', joinedAt: Date.now() }
-    ]
-    localStorage.setItem(ROOMS_KEY, JSON.stringify(defaults))
-    return defaults
-  }
-  try {
-    return JSON.parse(raw) as SavedRoom[]
-  } catch {
-    return []
-  }
+  return useSavedRoomsStorage().value
 }
 
 export function upsertSavedRoom(room: SavedRoom): SavedRoom[] {
-  const rooms = getSavedRooms()
-  const idx = rooms.findIndex(r => r.id === room.id)
+  const store = useSavedRoomsStorage()
+  const next = [...store.value]
+  const idx = next.findIndex(r => r.id === room.id)
   if (idx >= 0) {
-    rooms[idx] = { ...rooms[idx]!, ...room }
+    next[idx] = { ...next[idx]!, ...room }
   } else {
-    rooms.push(room)
+    next.push(room)
   }
-  localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms))
-  return rooms
+  store.value = next
+  return next
 }
 
 export function removeSavedRoom(roomId: string): SavedRoom[] {
-  const rooms = getSavedRooms().filter(r => r.id !== roomId)
-  localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms))
-  return rooms
+  const store = useSavedRoomsStorage()
+  const next = store.value.filter(r => r.id !== roomId)
+  store.value = next
+  return next
 }
 
 export function getRoomWipeCutoff(roomId: string): number {
-  if (import.meta.server)
-    return 0
-  const globalCutoff = Number(localStorage.getItem(GLOBAL_WIPE_KEY) || 0)
-  try {
-    const raw = localStorage.getItem(WIPE_CUTOFFS_KEY)
-    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {}
-    return Math.max(globalCutoff, map[roomId] || 0)
-  } catch {
-    return globalCutoff
-  }
+  const { roomCutoffs, globalCutoff } = useWipeCutoffsStorage()
+  return Math.max(globalCutoff.value || 0, roomCutoffs.value[roomId] || 0)
 }
 
 export function setRoomWipeCutoff(roomId: string, timestamp = Date.now()): void {
-  if (import.meta.server)
-    return
-  try {
-    const raw = localStorage.getItem(WIPE_CUTOFFS_KEY)
-    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {}
-    map[roomId] = timestamp
-    localStorage.setItem(WIPE_CUTOFFS_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore storage quota errors
+  const { roomCutoffs } = useWipeCutoffsStorage()
+  roomCutoffs.value = {
+    ...roomCutoffs.value,
+    [roomId]: timestamp
   }
 }
 
 export function setGlobalWipeCutoff(timestamp = Date.now()): void {
-  if (import.meta.server)
-    return
-  localStorage.setItem(GLOBAL_WIPE_KEY, String(timestamp))
+  const { globalCutoff } = useWipeCutoffsStorage()
+  globalCutoff.value = timestamp
 }
 
 function openDB(): Promise<IDBDatabase> {

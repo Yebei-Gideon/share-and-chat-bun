@@ -1,10 +1,9 @@
 // app/composables/p2p/useP2PMessaging.ts
+import { useDocumentVisibility, useTimeoutFn } from '@vueuse/core'
 import type { ChatMessage, FileItem, ReplyTarget, User } from '~/types/chat'
 import {
   evaluateMessageNotification,
   playNotificationSound,
-  requestBrowserNotificationPermission,
-  showDesktopNotification,
   unlockNotificationAudio
 } from '~/utils/notifications'
 import {
@@ -31,10 +30,17 @@ export function useP2PMessaging(deps: {
 }) {
   const toast = useToast()
   const router = useRouter()
+  const visibility = useDocumentVisibility()
+  const {
+    isGlobalMuted,
+    isChannelMuted,
+    ensurePermissions,
+    showDesktopAlert
+  } = useNotificationPrefs()
 
   const messages = ref<ChatMessage[]>([])
   const typingUsers = ref<Record<string, string>>({})
-  const typingTimeouts = new Map<string, ReturnType<typeof setTimeout>>()
+  const typingTimers = new Map<string, ReturnType<typeof useTimeoutFn>>()
 
   const currentChannelContext = computed(() =>
     deps.activeDmPeer.value ? `dm:${deps.activeDmPeer.value.id}` : 'room'
@@ -101,7 +107,6 @@ export function useP2PMessaging(deps: {
       ? `dm:${session.user.id}`
       : 'room'
 
-    // Clear sender's typing indicator immediately when their message arrives
     clearPeerTyping(session.user.id)
 
     const currentUser = deps.getCurrentUser()
@@ -116,7 +121,6 @@ export function useP2PMessaging(deps: {
       }
     }
 
-    // Check whether this message was a reply to one of currentUser's messages
     let isReplyToMyMessage = false
     if (storedMsg.replyTo?.id) {
       const localOriginal = messages.value.find(m => m.id === storedMsg.replyTo!.id)
@@ -126,8 +130,12 @@ export function useP2PMessaging(deps: {
       }
     }
 
-    // Evaluate @all, @username, reply-to-me, or DM alerts
-    const match = evaluateMessageNotification(storedMsg, currentUser, { isReplyToMyMessage })
+    const isMuted = isGlobalMuted.value || isChannelMuted(storedMsg.roomId)
+    const match = evaluateMessageNotification(storedMsg, currentUser, {
+      isReplyToMyMessage,
+      isMuted
+    })
+
     if (match.shouldNotify && match.reason) {
       playNotificationSound(match.reason)
 
@@ -160,8 +168,8 @@ export function useP2PMessaging(deps: {
           : undefined
       })
 
-      if (typeof document !== 'undefined' && (document.hidden || !isCurrentRoomAndChannel)) {
-        showDesktopNotification(match.label, previewBody, `msg-${storedMsg.id}`)
+      if (visibility.value === 'hidden' || !isCurrentRoomAndChannel) {
+        await showDesktopAlert(match.label, previewBody, `msg-${storedMsg.id}`)
       }
     }
   }
@@ -176,15 +184,13 @@ export function useP2PMessaging(deps: {
 
     if (isTyping) {
       typingUsers.value = { ...typingUsers.value, [session.user.id]: session.user.username }
-      if (typingTimeouts.has(session.user.id))
-        clearTimeout(typingTimeouts.get(session.user.id))
 
-      typingTimeouts.set(
-        session.user.id,
-        setTimeout(() => {
-          clearPeerTyping(session.user.id)
-        }, 3000)
-      )
+      let timer = typingTimers.get(session.user.id)
+      if (!timer) {
+        timer = useTimeoutFn(() => clearPeerTyping(session.user.id), 3000, { immediate: false })
+        typingTimers.set(session.user.id, timer)
+      }
+      timer.start()
     } else {
       clearPeerTyping(session.user.id)
     }
@@ -212,7 +218,7 @@ export function useP2PMessaging(deps: {
     replyTo?: ReplyTarget | null
   ) {
     unlockNotificationAudio()
-    void requestBrowserNotificationPermission()
+    void ensurePermissions()
 
     const activeRoom = deps.getRoomId()
     const user = toRaw(deps.getCurrentUser())
@@ -278,23 +284,22 @@ export function useP2PMessaging(deps: {
   }
 
   function clearPeerTyping(userId: string) {
-    const timer = typingTimeouts.get(userId)
+    const timer = typingTimers.get(userId)
     if (timer) {
-      clearTimeout(timer)
-      typingTimeouts.delete(userId)
+      timer.stop()
+      typingTimers.delete(userId)
     }
     if (userId in typingUsers.value) {
-      const copy = { ...typingUsers.value }
-      delete copy[userId]
-      typingUsers.value = copy
+      const { [userId]: _, ...rest } = typingUsers.value
+      typingUsers.value = rest
     }
   }
 
   function clearTypingState() {
-    for (const timer of typingTimeouts.values()) {
-      clearTimeout(timer)
+    for (const timer of typingTimers.values()) {
+      timer.stop()
     }
-    typingTimeouts.clear()
+    typingTimers.clear()
     typingUsers.value = {}
   }
 

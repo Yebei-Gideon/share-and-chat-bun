@@ -20,12 +20,11 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const requestUrl = useRequestURL()
 const { copy, copied } = useClipboard()
 
 async function copyInviteLink() {
-  if (!import.meta.client)
-    return
-  const url = `${window.location.origin}/room/${props.roomSlug}`
+  const url = `${requestUrl.origin}/room/${props.roomSlug}`
   await copy(url)
   toast.add({
     title: 'Invite link copied',

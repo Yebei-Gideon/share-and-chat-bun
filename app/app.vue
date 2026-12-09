@@ -1,110 +1,73 @@
 <!-- app/app.vue -->
 <script setup lang="ts">
+import { useEventListener, useSessionStorage } from '@vueuse/core'
 import type { SavedRoom, User } from '~/types/chat'
-import {
-  getBrowserNotificationPermission,
-  getMutedChannels,
-  requestBrowserNotificationPermission,
-  unlockNotificationAudio
-} from '~/utils/notifications'
+import { unlockNotificationAudio } from '~/utils/notifications'
 import { getOrCreateUserProfile, getSavedRooms } from '~/utils/storage'
 
 const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
 const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms())
-const mutedChannels = useState<string[]>('p2p_muted_channels_state', () => [])
 const p2pManager = useP2PManager()
 
-const notifPermission = ref<NotificationPermission | 'unsupported'>('granted')
-const promptDismissedThisSession = ref(false)
+const { permission, isSupported, ensurePermissions } = useNotificationPrefs()
+const promptDismissed = useSessionStorage('p2p_notif_prompt_dismissed', false)
 
 const showPermissionCard = computed(() =>
-  notifPermission.value === 'default' && !promptDismissedThisSession.value
+  isSupported.value && permission.value === 'prompt' && !promptDismissed.value
 )
 
 async function triggerNativePermissionPrompt() {
   unlockNotificationAudio()
-  const result = await requestBrowserNotificationPermission()
-  notifPermission.value = result
-  if (result !== 'default') {
-    detachFirstGestureListeners()
-  }
+  await ensurePermissions()
 }
 
-function handleFirstUserGesture() {
-  if (notifPermission.value === 'default') {
-    void triggerNativePermissionPrompt()
-  }
-  detachFirstGestureListeners()
-}
-
-function detachFirstGestureListeners() {
-  if (import.meta.server)
-    return
-  window.removeEventListener('pointerdown', handleFirstUserGesture, true)
-  window.removeEventListener('keydown', handleFirstUserGesture, true)
-}
-
-function dismissPromptForSession() {
-  promptDismissedThisSession.value = true
-  detachFirstGestureListeners()
-}
-
-function handleGlobalStorageSync(event: StorageEvent) {
-  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
-    try {
-      currentUser.value = JSON.parse(event.newValue) as User
-    } catch {
-      // Ignore malformed storage payload
+if (import.meta.client) {
+  useEventListener(window, 'pointerdown', () => {
+    if (permission.value === 'prompt') {
+      void triggerNativePermissionPrompt()
     }
-  } else if (event.key === 'p2p_saved_rooms') {
-    savedRooms.value = getSavedRooms()
-    p2pManager.connectAllSavedRooms()
-  } else if (event.key === 'p2p_muted_channels') {
-    mutedChannels.value = getMutedChannels()
-  } else if (event.key === 'p2p_vault_wiped_at') {
-    p2pManager.clearAllMessagesInMemory()
-  } else if (event.key === 'p2p_vault_cleared_room' && event.newValue) {
-    try {
-      const payload = JSON.parse(event.newValue) as { roomId?: string }
-      if (payload.roomId) {
-        p2pManager.clearRoomMessagesInMemory(payload.roomId)
-      }
-    } catch {
-      // Ignore malformed storage payload
+  }, { capture: true, once: true })
+
+  useEventListener(window, 'keydown', () => {
+    if (permission.value === 'prompt') {
+      void triggerNativePermissionPrompt()
     }
-  }
+  }, { capture: true, once: true })
+
+  useEventListener(window, 'storage', (event: StorageEvent) => {
+    if (event.key === 'p2p_e2ee_profile' && event.newValue) {
+      try {
+        currentUser.value = JSON.parse(event.newValue) as User
+      } catch {}
+    } else if (event.key === 'p2p_saved_rooms') {
+      savedRooms.value = getSavedRooms()
+      p2pManager.connectAllSavedRooms()
+    } else if (event.key === 'p2p_vault_wiped_at') {
+      p2pManager.clearAllMessagesInMemory()
+    } else if (event.key === 'p2p_vault_cleared_room' && event.newValue) {
+      try {
+        const payload = JSON.parse(event.newValue) as { roomId?: string }
+        if (payload.roomId) {
+          p2pManager.clearRoomMessagesInMemory(payload.roomId)
+        }
+      } catch {}
+    }
+  })
 }
 
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
-  mutedChannels.value = getMutedChannels()
   p2pManager.connectAllSavedRooms()
-  window.addEventListener('storage', handleGlobalStorageSync)
 
-  notifPermission.value = getBrowserNotificationPermission()
-
-  if (notifPermission.value === 'default') {
+  if (showPermissionCard.value) {
     await triggerNativePermissionPrompt()
-
-    if (notifPermission.value === 'default') {
-      window.addEventListener('pointerdown', handleFirstUserGesture, { capture: true, once: true })
-      window.addEventListener('keydown', handleFirstUserGesture, { capture: true, once: true })
-    }
-  }
-})
-
-onBeforeUnmount(() => {
-  if (import.meta.client) {
-    window.removeEventListener('storage', handleGlobalStorageSync)
-    detachFirstGestureListeners()
   }
 })
 </script>
 
 <template>
   <UApp>
-    <!-- Browser-style Permission Popup Card -->
     <Transition
       enter-active-class="transition duration-150 ease-out"
       enter-from-class="opacity-0 -translate-y-2"
@@ -141,7 +104,7 @@ onBeforeUnmount(() => {
             type="button"
             aria-label="Close permission prompt"
             class="text-muted hover:text-highlighted p-0.5"
-            @click="dismissPromptForSession"
+            @click="promptDismissed = true"
           >
             <UIcon
               name="i-heroicons-x-mark"
@@ -156,7 +119,7 @@ onBeforeUnmount(() => {
             color="neutral"
             variant="outline"
             class="rounded-none font-mono"
-            @click="dismissPromptForSession"
+            @click="promptDismissed = true"
           >
             Block
           </UButton>

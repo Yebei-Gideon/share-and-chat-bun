@@ -1,4 +1,5 @@
 // app/composables/useP2PManager.ts
+import { useEventListener } from '@vueuse/core'
 import type { EffectScope } from 'vue'
 import type {
   ActiveTransfer,
@@ -64,7 +65,7 @@ export interface ManagedRoomSession {
 const roomSessions = new Map<string, ManagedRoomSession>()
 const roomRegistryVersion = ref(0)
 const activeViewingRoomId = ref<string | null>(null)
-let lifecycleBound = false
+let managerGlobalScope: EffectScope | null = null
 
 function buildManagedRoomSession(
   roomId: string,
@@ -216,15 +217,16 @@ export function useP2PManager() {
   const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
 
   function bindGlobalCleanup() {
-    if (import.meta.server || lifecycleBound)
+    if (import.meta.server || managerGlobalScope)
       return
-    lifecycleBound = true
-
-    window.addEventListener('beforeunload', () => {
-      for (const session of roomSessions.values()) {
-        session.dispose()
-      }
-      roomSessions.clear()
+    managerGlobalScope = effectScope(true)
+    managerGlobalScope.run(() => {
+      useEventListener(window, 'beforeunload', () => {
+        for (const session of roomSessions.values()) {
+          session.dispose()
+        }
+        roomSessions.clear()
+      })
     })
   }
 
@@ -251,8 +253,7 @@ export function useP2PManager() {
     if (import.meta.server)
       return
     bindGlobalCleanup()
-    const rooms = getSavedRooms()
-    for (const room of rooms) {
+    for (const room of getSavedRooms()) {
       ensureRoom(room.id, {
         createAsHost: false,
         accessMode: room.accessMode

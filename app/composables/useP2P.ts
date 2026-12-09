@@ -1,5 +1,6 @@
 // app/composables/useP2P.ts
-import type { UseP2POptions, User } from '~/types/chat'
+import { tryOnMounted, tryOnScopeDispose } from '@vueuse/core'
+import type { FileItem, ReplyTarget, UseP2POptions, User } from '~/types/chat'
 
 export function useP2P(
   roomId: MaybeRefOrGetter<string>,
@@ -30,12 +31,11 @@ export function useP2P(
     { immediate: true }
   )
 
-  onMounted(() => {
+  tryOnMounted(() => {
     manager.setViewingRoom(toValue(roomId))
   })
 
-  onBeforeUnmount(() => {
-    // Only mark UI as no longer viewing this room; keep WebSocket & WebRTC sessions connected!
+  tryOnScopeDispose(() => {
     if (toValue(roomId)) {
       manager.setViewingRoom(null)
     }
@@ -60,15 +60,15 @@ export function useP2P(
     selectDmPeerById: (userId: string | null) => activeSession.value.selectDmPeerById(userId),
     sendTextMessage: (
       content: string,
-      files?: any[],
+      files?: FileItem[],
       type: 'text' | 'file' | 'folder' = 'text',
-      replyTo?: any
+      replyTo?: ReplyTarget | null
     ) => activeSession.value.sendTextMessage(content, files, type, replyTo),
     sendFilesAndMessage: (
       rawFiles: File[],
       caption: string,
       isFolder: boolean,
-      replyTo?: any
+      replyTo?: ReplyTarget | null
     ) => activeSession.value.sendFilesAndMessage(rawFiles, caption, isFolder, replyTo),
     sendTyping: (isTyping: boolean) => activeSession.value.sendTyping(isTyping),
     deleteMessage: (messageId: string) => activeSession.value.deleteMessage(messageId),

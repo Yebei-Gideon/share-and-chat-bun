@@ -1,6 +1,6 @@
 <!-- app/components/room/RoomComposer.vue -->
 <script setup lang="ts">
-import { useDropZone } from '@vueuse/core'
+import { useDropZone, useFileDialog, useThrottleFn, useTimeoutFn } from '@vueuse/core'
 import type { ReplyTarget } from '~/types/chat'
 import { formatBytes, getFileIcon } from '~/utils/file'
 
@@ -20,22 +20,34 @@ const emit = defineEmits<{
 
 const dropZoneRef = ref<HTMLElement | null>(null)
 const textInput = ref('')
-const fileInput = ref<HTMLInputElement | null>(null)
 const folderInput = ref<HTMLInputElement | null>(null)
 const stagedFiles = ref<File[]>([])
 const isFolderUpload = ref(false)
 const isSending = ref(false)
-
-let typingTimer: ReturnType<typeof setTimeout> | null = null
-let lastTypingSentAt = 0
 const isTypingActive = ref(false)
+
+function appendIncomingFiles(rawFiles: File[]) {
+  if (rawFiles.length === 0)
+    return
+  isFolderUpload.value = rawFiles.some(f => Boolean(f.webkitRelativePath && f.webkitRelativePath.includes('/')))
+  stagedFiles.value.push(...rawFiles)
+}
+
+const { open: openFilePicker, onChange: onFilesSelected, reset: resetFilePicker } = useFileDialog({
+  multiple: true
+})
+
+onFilesSelected((files) => {
+  if (files) {
+    appendIncomingFiles(Array.from(files))
+    resetFilePicker()
+  }
+})
 
 const { isOverDropZone } = useDropZone(dropZoneRef, {
   onDrop(files) {
-    if (!files || files.length === 0)
-      return
-    isFolderUpload.value = files.some(f => Boolean(f.webkitRelativePath && f.webkitRelativePath.includes('/')))
-    stagedFiles.value.push(...files)
+    if (files)
+      appendIncomingFiles(files)
   }
 })
 
@@ -49,14 +61,19 @@ const typingIndicatorText = computed(() => {
   return `${props.typingUsernames.length} people are typing`
 })
 
+const { start: scheduleStopTyping, stop: cancelStopTyping } = useTimeoutFn(() => {
+  stopTyping()
+}, 2200, { immediate: false })
+
+const emitTypingTrueThrottled = useThrottleFn(() => {
+  isTypingActive.value = true
+  emit('typing', true)
+}, 1500, true, false)
+
 function stopTyping() {
-  if (typingTimer) {
-    clearTimeout(typingTimer)
-    typingTimer = null
-  }
+  cancelStopTyping()
   if (isTypingActive.value) {
     isTypingActive.value = false
-    lastTypingSentAt = 0
     emit('typing', false)
   }
 }
@@ -67,30 +84,16 @@ function handleComposerInput() {
     return
   }
 
-  const now = Date.now()
-  if (!isTypingActive.value || now - lastTypingSentAt > 1500) {
-    isTypingActive.value = true
-    lastTypingSentAt = now
-    emit('typing', true)
-  }
-
-  if (typingTimer)
-    clearTimeout(typingTimer)
-
-  typingTimer = setTimeout(() => {
-    stopTyping()
-  }, 2200)
+  emitTypingTrueThrottled()
+  scheduleStopTyping()
 }
 
-function handleFileChange(event: Event) {
+function handleFolderChange(event: Event) {
   const target = event.target as HTMLInputElement
-  if (!target.files || target.files.length === 0)
-    return
-
-  const rawFiles = Array.from(target.files)
-  isFolderUpload.value = rawFiles.some(f => Boolean(f.webkitRelativePath && f.webkitRelativePath.includes('/')))
-  stagedFiles.value.push(...rawFiles)
-  target.value = ''
+  if (target.files) {
+    appendIncomingFiles(Array.from(target.files))
+    target.value = ''
+  }
 }
 
 function removeStagedFile(index: number) {
@@ -132,10 +135,6 @@ async function handleComposerSubmit() {
     isSending.value = false
   }
 }
-
-onBeforeUnmount(() => {
-  stopTyping()
-})
 </script>
 
 <template>
@@ -197,14 +196,7 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <!-- Hidden File & Folder Inputs -->
-      <input
-        ref="fileInput"
-        type="file"
-        multiple
-        class="hidden"
-        @change="handleFileChange"
-      >
+      <!-- Hidden Folder Input (webkitdirectory) -->
       <input
         ref="folderInput"
         type="file"
@@ -212,7 +204,7 @@ onBeforeUnmount(() => {
         directory
         multiple
         class="hidden"
-        @change="handleFileChange"
+        @change="handleFolderChange"
       >
 
       <!-- Staged Files Bento List -->
@@ -279,7 +271,7 @@ onBeforeUnmount(() => {
           size="sm"
           class="rounded-none"
           aria-label="Attach files"
-          @click="fileInput?.click()"
+          @click="openFilePicker()"
         />
 
         <UButton

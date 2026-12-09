@@ -1,14 +1,9 @@
 <!-- app/layouts/room.vue -->
 <script setup lang="ts">
 import type { CommandPaletteGroup, ContextMenuItem } from '@nuxt/ui'
-import { useClipboard } from '@vueuse/core'
+import { useClipboard, useEventListener } from '@vueuse/core'
 import type { ChatMessage, SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
-import {
-  getMutedChannels,
-  isChannelMuted,
-  setChannelMuted
-} from '~/utils/notifications'
 import {
   getOrCreateUserProfile,
   getSavedRooms,
@@ -19,8 +14,10 @@ import {
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const requestUrl = useRequestURL()
 const { copy } = useClipboard()
 const p2pManager = useP2PManager()
+const { isChannelMuted, toggleChannelMuted } = useNotificationPrefs()
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
@@ -29,7 +26,6 @@ const currentUser = useState<User>('p2p_user', () => ({
   avatarUrl: ''
 }))
 const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
-const mutedChannels = useState<string[]>('p2p_muted_channels_state', () => [])
 const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
 
 const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
@@ -46,25 +42,21 @@ async function refreshVaultStats() {
   vaultStats.value = await getStorageUsage()
 }
 
-function handleStorageSync(event: StorageEvent) {
-  if (event.key === 'p2p_muted_channels') {
-    mutedChannels.value = getMutedChannels()
+useEventListener(window, 'storage', (event: StorageEvent) => {
+  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
+    try {
+      currentUser.value = JSON.parse(event.newValue) as User
+    } catch {}
+  } else if (event.key === 'p2p_saved_rooms') {
+    savedRooms.value = getSavedRooms()
   }
-}
+})
 
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
-  mutedChannels.value = getMutedChannels()
   p2pManager.connectAllSavedRooms()
-  window.addEventListener('storage', handleStorageSync)
   await refreshVaultStats()
-})
-
-onBeforeUnmount(() => {
-  if (import.meta.client) {
-    window.removeEventListener('storage', handleStorageSync)
-  }
 })
 
 const activeRoomSlug = computed(() => String(route.params.id || ''))
@@ -76,13 +68,8 @@ const filteredSavedRooms = computed(() => {
   return savedRooms.value.filter(r => r.name.toLowerCase().includes(q))
 })
 
-function isRoomMuted(roomId: string): boolean {
-  return mutedChannels.value.includes(roomId)
-}
-
 function handleToggleChannelMute(room: SavedRoom) {
-  const nextMuted = !isChannelMuted(room.id)
-  mutedChannels.value = setChannelMuted(room.id, nextMuted)
+  const nextMuted = toggleChannelMuted(room.id)
   toast.add({
     title: nextMuted ? `Muted #${room.name}` : `Unmuted #${room.name}`,
     description: nextMuted
@@ -108,7 +95,7 @@ function handleLeaveSpecificRoom(roomId: string) {
 }
 
 function getChannelContextMenuItems(room: SavedRoom): ContextMenuItem[][] {
-  const muted = isRoomMuted(room.id)
+  const muted = isChannelMuted(room.id)
   return [
     [
       {
@@ -125,9 +112,7 @@ function getChannelContextMenuItems(room: SavedRoom): ContextMenuItem[][] {
         label: 'Copy Invite Link',
         icon: 'i-heroicons-link',
         onSelect: async () => {
-          if (!import.meta.client)
-            return
-          const url = `${window.location.origin}/room/${room.id}`
+          const url = `${requestUrl.origin}/room/${room.id}`
           await copy(url)
           toast.add({
             title: 'Invite link copied',
@@ -157,7 +142,7 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
       items: savedRooms.value.map(room => ({
         id: `room-${room.id}`,
         label: `#${room.name}`,
-        suffix: isRoomMuted(room.id)
+        suffix: isChannelMuted(room.id)
           ? 'Muted'
           : (p2pManager.roomStates.value[room.id]?.admissionState === 'admitted' ? 'Connected' : 'Saved'),
         icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
@@ -395,7 +380,7 @@ function handleLeaveCurrentRoom() {
                     : 'border-transparent hover:border-default hover:bg-default text-muted hover:text-highlighted',
                   collapsed ? 'justify-center px-1.5' : ''
                 ]"
-                :title="collapsed ? `#${room.name}${isRoomMuted(room.id) ? ' (Muted)' : ''}` : undefined"
+                :title="collapsed ? `#${room.name}${isChannelMuted(room.id) ? ' (Muted)' : ''}` : undefined"
               >
                 <div class="flex items-center gap-2 min-w-0">
                   <UIcon
@@ -416,7 +401,7 @@ function handleLeaveCurrentRoom() {
                   class="flex items-center gap-1 flex-shrink-0"
                 >
                   <UIcon
-                    v-if="isRoomMuted(room.id)"
+                    v-if="isChannelMuted(room.id)"
                     name="i-heroicons-bell-slash"
                     class="w-3.5 h-3.5 text-muted"
                     aria-label="Notifications muted"

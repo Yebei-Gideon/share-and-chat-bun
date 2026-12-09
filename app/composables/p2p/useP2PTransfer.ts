@@ -1,10 +1,23 @@
 // app/composables/p2p/useP2PTransfer.ts
+import { useEventListener } from '@vueuse/core'
 import type { ActiveTransfer, FileItem, ReplyTarget, User } from '~/types/chat'
 import { decryptBinaryChunk, encryptBinaryChunk } from '~/utils/crypto'
 import { saveFileBlobToIDB } from '~/utils/storage'
 import type { IncomingFileBuffer, PeerSession } from './types'
 import { CHUNK_SIZE, MAX_BUFFERED_AMOUNT } from './types'
 import { sendEncryptedToSession } from './utils'
+
+function waitForBufferedAmountLow(dc: RTCDataChannel): Promise<void> {
+  if (dc.bufferedAmount <= MAX_BUFFERED_AMOUNT) {
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    const stop = useEventListener(dc, 'bufferedamountlow', () => {
+      stop()
+      resolve()
+    }, { once: true })
+  })
+}
 
 export function useP2PTransfer(deps: {
   peers: Map<string, PeerSession>
@@ -106,7 +119,8 @@ export function useP2PTransfer(deps: {
       incomingFiles.delete(transferId)
     }
 
-    delete activeTransfers.value[transferId]
+    const { [transferId]: _, ...rest } = activeTransfers.value
+    activeTransfers.value = rest
   }
 
   async function streamFileToPeers(
@@ -160,16 +174,7 @@ export function useP2PTransfer(deps: {
         packet.set(headerBytes, 0)
         packet.set(new Uint8Array(encryptedFrame), 36)
 
-        if (dc.bufferedAmount > MAX_BUFFERED_AMOUNT) {
-          await new Promise<void>((resolve) => {
-            const onLow = () => {
-              dc.removeEventListener('bufferedamountlow', onLow)
-              resolve()
-            }
-            dc.addEventListener('bufferedamountlow', onLow)
-          })
-        }
-
+        await waitForBufferedAmountLow(dc)
         dc.send(packet.buffer)
       }
 
@@ -183,7 +188,8 @@ export function useP2PTransfer(deps: {
       await sendEncryptedToSession(session, { type: 'file-end', transferId })
     }
 
-    delete activeTransfers.value[transferId]
+    const { [transferId]: _, ...rest } = activeTransfers.value
+    activeTransfers.value = rest
   }
 
   async function sendFilesAndMessage(
