@@ -12,6 +12,8 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
+const p2pManager = useP2PManager()
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
@@ -22,7 +24,6 @@ const currentUser = useState<User>('p2p_user', () => ({
 const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
 const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
 
-// Serializable state shared with UDashboardSearch
 const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
 const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => [])
 const requestedDmPeerId = useState<string | null>('p2p_requested_dm_peer_id', () => null)
@@ -37,29 +38,11 @@ async function refreshVaultStats() {
   vaultStats.value = await getStorageUsage()
 }
 
-function handleStorageSync(event: StorageEvent) {
-  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
-    try {
-      currentUser.value = JSON.parse(event.newValue) as User
-    } catch {
-      // Ignore malformed payload
-    }
-  } else if (event.key === 'p2p_saved_rooms') {
-    savedRooms.value = getSavedRooms()
-  }
-}
-
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
+  p2pManager.connectAllSavedRooms()
   await refreshVaultStats()
-  window.addEventListener('storage', handleStorageSync)
-})
-
-onBeforeUnmount(() => {
-  if (import.meta.client) {
-    window.removeEventListener('storage', handleStorageSync)
-  }
 })
 
 const activeRoomSlug = computed(() => String(route.params.id || ''))
@@ -72,16 +55,30 @@ const filteredSavedRooms = computed(() => {
 })
 
 const channelNavItems = computed<NavigationMenuItem[]>(() =>
-  filteredSavedRooms.value.map(room => ({
-    label: room.name,
-    icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
-    badge: room.role === 'host'
-      ? { label: 'Host', color: 'primary' as const, variant: 'subtle' as const, class: 'rounded-none font-mono' }
-      : undefined,
-    active: activeRoomSlug.value === room.id,
-    to: `/room/${room.id}`,
-    class: 'rounded-none'
-  }))
+  filteredSavedRooms.value.map((room) => {
+    const state = p2pManager.roomStates.value[room.id]
+    const unread = state?.unreadCount ?? 0
+    const knocks = state?.pendingKnockCount ?? 0
+    const isConnected = state?.admissionState === 'admitted'
+
+    let badge: NavigationMenuItem['badge']
+    if (unread > 0) {
+      badge = { label: String(unread), color: 'primary', variant: 'solid', class: 'rounded-none font-mono' }
+    } else if (knocks > 0) {
+      badge = { label: `${knocks} req`, color: 'warning', variant: 'subtle', class: 'rounded-none font-mono' }
+    } else if (isConnected) {
+      badge = { label: `${state?.peerCount ?? 0}`, color: 'success', variant: 'subtle', class: 'rounded-none font-mono' }
+    }
+
+    return {
+      label: room.name,
+      icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
+      badge,
+      active: activeRoomSlug.value === room.id,
+      to: `/room/${room.id}`,
+      class: 'rounded-none'
+    }
+  })
 )
 
 const searchGroups = computed<CommandPaletteGroup[]>(() => {
@@ -92,7 +89,7 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
       items: savedRooms.value.map(room => ({
         id: `room-${room.id}`,
         label: `#${room.name}`,
-        suffix: room.role === 'host' ? 'Host' : 'Member',
+        suffix: p2pManager.roomStates.value[room.id]?.admissionState === 'admitted' ? 'Connected' : 'Saved',
         icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
         onSelect: () => router.push(`/room/${room.id}`)
       }))
@@ -169,6 +166,12 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
         onSelect: () => router.push('/profile#storage-heading')
       },
       {
+        id: 'act-leave-room',
+        label: `Leave #${activeRoomSlug.value}`,
+        icon: 'i-heroicons-arrow-right-on-rectangle',
+        onSelect: () => handleLeaveCurrentRoom()
+      },
+      {
         id: 'act-lobby',
         label: 'Back to Home',
         icon: 'i-heroicons-home',
@@ -201,6 +204,21 @@ function handleCreateChannel() {
   isCreateModalOpen.value = false
   newRoomName.value = ''
   router.push(`/room/${slug}?host=1&mode=${newRoomAccessMode.value}`)
+}
+
+function handleLeaveCurrentRoom() {
+  const target = activeRoomSlug.value
+  if (!target)
+    return
+  savedRooms.value = p2pManager.leaveRoom(target)
+  toast.add({
+    title: `Left #${target}`,
+    description: 'Disconnected from room.',
+    icon: 'i-heroicons-arrow-right-on-rectangle',
+    color: 'neutral'
+  })
+  const fallback = savedRooms.value[0]
+  router.push(fallback ? `/room/${fallback.id}` : '/')
 }
 </script>
 
@@ -245,8 +263,8 @@ function handleCreateChannel() {
               <p class="font-bold text-xs text-highlighted tracking-tight uppercase truncate">
                 CipherShare
               </p>
-              <p class="text-[10px] font-mono text-muted truncate">
-                P2P ENCRYPTED
+              <p class="text-[10px] font-mono text-success truncate">
+                {{ p2pManager.activeConnectedRoomsCount.value }} ROOM(S) LIVE
               </p>
             </div>
           </NuxtLink>
@@ -325,6 +343,18 @@ function handleCreateChannel() {
             class="rounded-none font-mono"
           >
             Manage Storage
+          </UButton>
+          <UButton
+            v-if="activeRoomSlug"
+            icon="i-heroicons-arrow-right-on-rectangle"
+            color="error"
+            variant="ghost"
+            size="xs"
+            block
+            class="rounded-none font-mono"
+            @click="handleLeaveCurrentRoom"
+          >
+            Leave #{{ activeRoomSlug }}
           </UButton>
         </div>
       </template>

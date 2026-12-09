@@ -1,92 +1,82 @@
 // app/composables/useP2P.ts
 import type { UseP2POptions, User } from '~/types/chat'
-import type { PeerSession } from './p2p/types'
-import { useP2PMessaging } from './p2p/useP2PMessaging'
-import { useP2PSignaling } from './p2p/useP2PSignaling'
-import { useP2PTransfer } from './p2p/useP2PTransfer'
 
 export function useP2P(
   roomId: MaybeRefOrGetter<string>,
-  currentUserRef: MaybeRefOrGetter<User>,
+  _currentUserRef: MaybeRefOrGetter<User>,
   options?: UseP2POptions
 ) {
-  const peers = new Map<string, PeerSession>()
-  const activeDmPeer = ref<User | null>(null)
+  const manager = useP2PManager()
 
-  const getRoomId = () => toValue(roomId)
-  const getCurrentUser = () => toValue(currentUserRef)
-
-  const messaging = useP2PMessaging({
-    peers,
-    getRoomId,
-    getCurrentUser,
-    activeDmPeer
+  const activeSession = computed(() => {
+    const id = toValue(roomId)
+    return manager.ensureRoom(id, {
+      createAsHost: Boolean(toValue(options?.createAsHost)),
+      accessMode: toValue(options?.accessMode)
+    })
   })
 
-  const transfer = useP2PTransfer({
-    peers,
-    getRoomId,
-    activeDmPeer,
-    sendTextMessage: messaging.sendTextMessage
+  watch(
+    () => toValue(roomId),
+    (newRoomId) => {
+      if (import.meta.client) {
+        manager.ensureRoom(newRoomId, {
+          createAsHost: Boolean(toValue(options?.createAsHost)),
+          accessMode: toValue(options?.accessMode)
+        })
+        manager.setViewingRoom(newRoomId)
+      }
+    },
+    { immediate: true }
+  )
+
+  onMounted(() => {
+    manager.setViewingRoom(toValue(roomId))
   })
 
-  const signaling = useP2PSignaling({
-    peers,
-    getRoomId,
-    getCurrentUser,
-    options,
-    activeDmPeer,
-    reloadChannelMessages: messaging.reloadChannelMessages,
-    clearPeerTyping: messaging.clearPeerTyping,
-    clearTypingState: messaging.clearTypingState,
-    clearTransfers: transfer.clearTransfers,
-    onHistorySync: messaging.handleHistorySync,
-    onIncomingChat: messaging.handleIncomingChat,
-    onIncomingTyping: messaging.handleIncomingTyping,
-    onIncomingDelete: messaging.handleIncomingDelete,
-    onFileStart: transfer.handleFileStart,
-    onIncomingBinaryChunk: transfer.handleIncomingBinaryChunk,
-    onFileEnd: transfer.handleFileEnd
-  })
-
-  async function selectDmPeerById(userId: string | null) {
-    if (!userId) {
-      await messaging.selectDmPeer(null)
-      return
+  onBeforeUnmount(() => {
+    // Only mark UI as no longer viewing this room; keep WebSocket & WebRTC sessions connected!
+    if (toValue(roomId)) {
+      manager.setViewingRoom(null)
     }
-    const target = signaling.connectedPeers.value.find(p => p.id === userId) || null
-    await messaging.selectDmPeer(target)
-  }
-
-  watch(() => toValue(roomId), () => signaling.connectRoom())
-  onMounted(() => signaling.connectRoom())
-  onBeforeUnmount(() => signaling.dispose())
+  })
 
   return {
-    messages: messaging.messages,
-    connectedPeers: signaling.connectedPeers,
-    pendingKnocks: signaling.pendingKnocks,
-    typingUsernames: messaging.typingUsernames,
-    typingUserIds: messaging.typingUserIds,
-    activeTransfers: transfer.activeTransfers,
-    admissionState: signaling.admissionState,
-    denialReason: signaling.denialReason,
-    isHost: signaling.isHost,
-    hostId: signaling.hostId,
-    roomLocked: signaling.roomLocked,
-    roomAccessMode: signaling.roomAccessMode,
-    activeDmPeer,
-    localFingerprint: signaling.localFingerprint,
-    selectDmPeer: messaging.selectDmPeer,
-    selectDmPeerById,
-    sendTextMessage: messaging.sendTextMessage,
-    sendFilesAndMessage: transfer.sendFilesAndMessage,
-    sendTyping: messaging.sendTyping,
-    deleteMessage: messaging.deleteMessage,
-    approvePeer: signaling.approvePeer,
-    denyPeer: signaling.denyPeer,
-    kickPeer: signaling.kickPeer,
-    toggleRoomLock: signaling.toggleRoomLock,
-    setRoomAccessMode: signaling.setRoomAccessMode
+    messages: computed(() => activeSession.value.messages.value),
+    connectedPeers: computed(() => activeSession.value.connectedPeers.value),
+    pendingKnocks: computed(() => activeSession.value.pendingKnocks.value),
+    typingUsernames: computed(() => activeSession.value.typingUsernames.value),
+    typingUserIds: computed(() => activeSession.value.typingUserIds.value),
+    activeTransfers: computed(() => activeSession.value.activeTransfers.value),
+    admissionState: computed(() => activeSession.value.admissionState.value),
+    denialReason: computed(() => activeSession.value.denialReason.value),
+    isHost: computed(() => activeSession.value.isHost.value),
+    hostId: computed(() => activeSession.value.hostId.value),
+    roomLocked: computed(() => activeSession.value.roomLocked.value),
+    roomAccessMode: computed(() => activeSession.value.roomAccessMode.value),
+    activeDmPeer: computed(() => activeSession.value.activeDmPeer.value),
+    localFingerprint: computed(() => activeSession.value.localFingerprint.value),
+    selectDmPeer: (peer: User | null) => activeSession.value.selectDmPeer(peer),
+    selectDmPeerById: (userId: string | null) => activeSession.value.selectDmPeerById(userId),
+    sendTextMessage: (
+      content: string,
+      files?: any[],
+      type: 'text' | 'file' | 'folder' = 'text',
+      replyTo?: any
+    ) => activeSession.value.sendTextMessage(content, files, type, replyTo),
+    sendFilesAndMessage: (
+      rawFiles: File[],
+      caption: string,
+      isFolder: boolean,
+      replyTo?: any
+    ) => activeSession.value.sendFilesAndMessage(rawFiles, caption, isFolder, replyTo),
+    sendTyping: (isTyping: boolean) => activeSession.value.sendTyping(isTyping),
+    deleteMessage: (messageId: string) => activeSession.value.deleteMessage(messageId),
+    approvePeer: (targetUserId: string) => activeSession.value.approvePeer(targetUserId),
+    denyPeer: (targetUserId: string) => activeSession.value.denyPeer(targetUserId),
+    kickPeer: (targetUserId: string) => activeSession.value.kickPeer(targetUserId),
+    toggleRoomLock: () => activeSession.value.toggleRoomLock(),
+    setRoomAccessMode: (mode: 'open' | 'approval') => activeSession.value.setRoomAccessMode(mode),
+    leaveCurrentRoom: () => manager.leaveRoom(toValue(roomId))
   }
 }

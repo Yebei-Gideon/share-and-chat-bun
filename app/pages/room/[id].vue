@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import type { ContextMenuItem } from '@nuxt/ui'
 import { useClipboard, useMagicKeys, whenever } from '@vueuse/core'
-import type { ChatMessage, ReplyTarget, User } from '~/types/chat'
+import type { ChatMessage, ReplyTarget, SavedRoom, User } from '~/types/chat'
 import { getOrCreateUserProfile } from '~/utils/storage'
 
 definePageMeta({
@@ -19,25 +19,11 @@ const currentUser = useState<User>('p2p_user', () => ({
   avatarColor: 'primary',
   avatarUrl: ''
 }))
-
-function handleStorageProfileSync(event: StorageEvent) {
-  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
-    try {
-      currentUser.value = JSON.parse(event.newValue) as User
-    } catch {
-      // Ignore malformed storage payload
-    }
-  }
-}
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
 
 onMounted(() => {
-  currentUser.value = getOrCreateUserProfile()
-  window.addEventListener('storage', handleStorageProfileSync)
-})
-
-onBeforeUnmount(() => {
-  if (import.meta.client) {
-    window.removeEventListener('storage', handleStorageProfileSync)
+  if (!currentUser.value.id) {
+    currentUser.value = getOrCreateUserProfile()
   }
 })
 
@@ -52,19 +38,19 @@ const p2p = useP2P(roomSlug, currentUser, {
   accessMode: initialMode
 })
 
-const messages = computed(() => p2p?.messages?.value ?? [])
-const connectedPeers = computed(() => p2p?.connectedPeers?.value ?? [])
-const pendingKnocks = computed(() => p2p?.pendingKnocks?.value ?? [])
-const typingUsernames = computed(() => p2p?.typingUsernames?.value ?? [])
-const typingUserIds = computed(() => p2p?.typingUserIds?.value ?? [])
-const activeTransfers = computed(() => p2p?.activeTransfers?.value ?? {})
-const admissionState = computed(() => p2p?.admissionState?.value ?? 'connecting')
-const denialReason = computed(() => p2p?.denialReason?.value ?? '')
-const isHost = computed(() => Boolean(p2p?.isHost?.value))
-const roomLocked = computed(() => Boolean(p2p?.roomLocked?.value))
-const roomAccessMode = computed(() => p2p?.roomAccessMode?.value ?? 'open')
-const activeDmPeer = computed(() => p2p?.activeDmPeer?.value ?? null)
-const localFingerprint = computed(() => p2p?.localFingerprint?.value ?? '')
+const messages = computed(() => p2p.messages.value)
+const connectedPeers = computed(() => p2p.connectedPeers.value)
+const pendingKnocks = computed(() => p2p.pendingKnocks.value)
+const typingUsernames = computed(() => p2p.typingUsernames.value)
+const typingUserIds = computed(() => p2p.typingUserIds.value)
+const activeTransfers = computed(() => p2p.activeTransfers.value)
+const admissionState = computed(() => p2p.admissionState.value)
+const denialReason = computed(() => p2p.denialReason.value)
+const isHost = computed(() => p2p.isHost.value)
+const roomLocked = computed(() => p2p.roomLocked.value)
+const roomAccessMode = computed(() => p2p.roomAccessMode.value)
+const activeDmPeer = computed(() => p2p.activeDmPeer.value)
+const localFingerprint = computed(() => p2p.localFingerprint.value)
 
 const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
 const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => [])
@@ -74,19 +60,6 @@ watchEffect(() => {
   activeRoomPeers.value = connectedPeers.value
   activeRoomMessages.value = messages.value
 })
-
-watch(
-  () => `${currentUser.value.username}|${currentUser.value.avatarUrl}|${currentUser.value.avatarColor}`,
-  () => {
-    for (const msg of messages.value) {
-      if (msg.senderId === currentUser.value.id) {
-        msg.senderName = currentUser.value.username
-        msg.avatarUrl = currentUser.value.avatarUrl
-        msg.avatarColor = currentUser.value.avatarColor
-      }
-    }
-  }
-)
 
 watch(requestedDmPeerId, async (targetId) => {
   if (!targetId)
@@ -171,6 +144,19 @@ async function handleCopyInvite() {
     icon: 'i-heroicons-clipboard-document-check',
     color: 'primary'
   })
+}
+
+function handleLeaveRoom() {
+  const leftSlug = roomSlug.value
+  savedRooms.value = p2p.leaveCurrentRoom()
+  toast.add({
+    title: `Left #${leftSlug}`,
+    description: 'Disconnected from room.',
+    icon: 'i-heroicons-arrow-right-on-rectangle',
+    color: 'neutral'
+  })
+  const next = savedRooms.value[0]
+  router.push(next ? `/room/${next.id}` : '/')
 }
 
 async function handleSendText(content: string) {
@@ -362,6 +348,18 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
               />
             </template>
             <span class="hidden md:inline">{{ currentUser.username }}</span>
+          </UButton>
+
+          <UButton
+            icon="i-heroicons-arrow-right-on-rectangle"
+            color="error"
+            variant="ghost"
+            size="xs"
+            class="rounded-none font-mono"
+            aria-label="Leave room"
+            @click="handleLeaveRoom"
+          >
+            <span class="hidden xl:inline">Leave</span>
           </UButton>
 
           <UButton
