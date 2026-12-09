@@ -48,7 +48,19 @@ export function useP2PSignaling(deps: {
   let ws: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let localKeys: Awaited<ReturnType<typeof generateEphemeralKeys>> | null = null
+  let rtcConfig: RTCConfiguration = ICE_SERVERS
   let isUnmounting = false
+
+  async function resolveIceConfig() {
+    try {
+      const data = await $fetch<{ iceServers: RTCIceServer[] }>('/api/turn')
+      if (data?.iceServers?.length) {
+        rtcConfig = { iceServers: data.iceServers }
+      }
+    } catch {
+      rtcConfig = ICE_SERVERS
+    }
+  }
 
   function syncConnectedPeers() {
     connectedPeers.value = Array.from(deps.peers.values()).map(p => p.user)
@@ -167,7 +179,7 @@ export function useP2PSignaling(deps: {
       existing.pc.close()
     }
 
-    const pc = new RTCPeerConnection(ICE_SERVERS)
+    const pc = new RTCPeerConnection(rtcConfig)
     let aesKey: CryptoKey | null = null
 
     if (localKeys && remoteUser.publicKeyJwk) {
@@ -341,6 +353,8 @@ export function useP2PSignaling(deps: {
       localFingerprint.value = localKeys.fingerprint
     }
 
+    await resolveIceConfig()
+
     const activeRoom = deps.getRoomId()
     const user = toRaw(deps.getCurrentUser())
     const createAsHost = toValue(deps.options?.createAsHost)
@@ -348,7 +362,8 @@ export function useP2PSignaling(deps: {
 
     await deps.reloadChannelMessages()
 
-    const signalingUrl = config.public.signalingUrl
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const signalingUrl = config.public.signalingUrl || `${wsProtocol}//${window.location.host}/ws`
     ws = new WebSocket(signalingUrl)
 
     ws.onopen = () => {

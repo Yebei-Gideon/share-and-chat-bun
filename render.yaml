@@ -1,7 +1,6 @@
-# render.yaml
 services:
   - type: web
-    name: ciphershare-web
+    name: share-and-chat
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free
@@ -13,22 +12,9 @@ services:
         value: 0.0.0.0
       - key: NITRO_PORT
         value: 3000
-      - key: NUXT_PUBLIC_SIGNALING_URL
-        value: wss://ciphershare-signaling.onrender.com
       - key: NUXT_TURN_URLS
         sync: false
       - key: NUXT_TURN_USERNAME
         sync: false
       - key: NUXT_TURN_CREDENTIAL
         sync: false
-
-  - type: web
-    name: ciphershare-signaling
-    runtime: docker
-    dockerfilePath: ./signaling/Dockerfile
-    plan: free
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: PORT
-        value: 3001

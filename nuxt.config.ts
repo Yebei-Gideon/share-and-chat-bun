@@ -25,12 +25,22 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
+    turnUrls: '',
+    turnUsername: '',
+    turnCredential: '',
     public: {
-      signalingUrl: process.env.NUXT_PUBLIC_SIGNALING_URL || 'ws://localhost:8787'
+      signalingUrl: process.env.NUXT_PUBLIC_SIGNALING_URL || ''
     }
   },
 
   compatibilityDate: '2026-06-30',
+
+  nitro: {
+    preset: 'bun',
+    experimental: {
+      websocket: true
+    }
+  },
   typescript: {
     strict: true,
     typeCheck: true
