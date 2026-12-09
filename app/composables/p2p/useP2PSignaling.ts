@@ -1,0 +1,634 @@
+// app/composables/p2p/useP2PSignaling.ts
+import type { AdmissionState, RoomAccessMode, UseP2POptions, User } from '~/types/chat'
+import {
+  decryptJsonPayload,
+  deriveSharedAesKey,
+  generateEphemeralKeys
+} from '~/utils/crypto'
+import { getMessagesFromIDB, upsertSavedRoom } from '~/utils/storage'
+import type {
+  EncryptedDataPayload,
+  IncomingSignalMessage,
+  OutgoingSignalMessage,
+  PeerSession
+} from './types'
+import { ICE_SERVERS, MAX_BUFFERED_AMOUNT } from './types'
+import { p2pLog, sendEncryptedToSession } from './utils'
+
+export function useP2PSignaling(deps: {
+  peers: Map<string, PeerSession>
+  getRoomId: () => string
+  getCurrentUser: () => User
+  options?: UseP2POptions
+  activeDmPeer: Ref<User | null>
+  reloadChannelMessages: () => Promise<void>
+  clearTypingState: () => void
+  clearTransfers: () => void
+  onHistorySync: (session: PeerSession, roomId: string, messages: any[]) => Promise<void>
+  onIncomingChat: (session: PeerSession, message: any) => Promise<void>
+  onIncomingTyping: (session: PeerSession, roomId: string, context: string, isTyping: boolean) => void
+  onIncomingDelete: (messageId: string) => Promise<void>
+  onFileStart: (session: PeerSession, data: any) => void
+  onIncomingBinaryChunk: (session: PeerSession, rawBuffer: ArrayBuffer) => Promise<void>
+  onFileEnd: (transferId: string) => Promise<void>
+}) {
+  const config = useRuntimeConfig()
+  const toast = useToast()
+
+  const connectedPeers = ref<User[]>([])
+  const pendingKnocks = ref<User[]>([])
+  const admissionState = ref<AdmissionState>('connecting')
+  const denialReason = ref('')
+  const isHost = ref(false)
+  const hostId = ref('')
+  const roomLocked = ref(false)
+  const roomAccessMode = ref<RoomAccessMode>('open')
+  const localFingerprint = ref('')
+
+  let ws: WebSocket | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let localKeys: Awaited<ReturnType<typeof generateEphemeralKeys>> | null = null
+  let isUnmounting = false
+
+  function syncConnectedPeers() {
+    connectedPeers.value = Array.from(deps.peers.values()).map(p => p.user)
+  }
+
+  function sendSignal(payload: OutgoingSignalMessage) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      p2pLog('Signal:TX', `Sending '${payload.type}'`, { roomId: payload.roomId })
+      ws.send(JSON.stringify(payload))
+    }
+  }
+
+  async function handleDataChannelMessage(session: PeerSession, event: MessageEvent) {
+    if (!session.aesKey)
+      return
+
+    if (event.data instanceof ArrayBuffer) {
+      await deps.onIncomingBinaryChunk(session, event.data)
+      return
+    }
+
+    const envelope = JSON.parse(event.data as string) as {
+      e2ee?: boolean
+      iv: string
+      ciphertext: string
+    }
+    if (!envelope.e2ee)
+      return
+
+    const data = await decryptJsonPayload<EncryptedDataPayload>(
+      session.aesKey,
+      envelope.iv,
+      envelope.ciphertext
+    )
+
+    switch (data.type) {
+      case 'identity-sync': {
+        session.user = { ...session.user, ...data.user }
+        syncConnectedPeers()
+        break
+      }
+      case 'history-sync': {
+        await deps.onHistorySync(session, data.roomId, data.messages)
+        break
+      }
+      case 'chat': {
+        await deps.onIncomingChat(session, data.message)
+        break
+      }
+      case 'typing': {
+        deps.onIncomingTyping(session, data.roomId, data.context, data.isTyping)
+        break
+      }
+      case 'delete': {
+        await deps.onIncomingDelete(data.messageId)
+        break
+      }
+      case 'file-start': {
+        deps.onFileStart(session, data)
+        break
+      }
+      case 'file-end': {
+        await deps.onFileEnd(data.transferId)
+        break
+      }
+    }
+  }
+
+  function setupDataChannel(session: PeerSession, dc: RTCDataChannel) {
+    dc.binaryType = 'arraybuffer'
+    dc.bufferedAmountLowThreshold = MAX_BUFFERED_AMOUNT / 2
+
+    dc.onopen = async () => {
+      p2pLog('DataChannel', `OPEN with ${session.user.username}`)
+      session.connected = true
+      syncConnectedPeers()
+
+      toast.add({
+        title: 'Connected',
+        description: `Encrypted connection active with ${session.user.username}`,
+        icon: 'i-heroicons-shield-check',
+        color: 'success'
+      })
+
+      await sendEncryptedToSession(session, {
+        type: 'identity-sync',
+        user: {
+          ...toRaw(deps.getCurrentUser()),
+          safetyFingerprint: localFingerprint.value
+        }
+      })
+
+      const activeRoom = deps.getRoomId()
+      const roomHistory = await getMessagesFromIDB(activeRoom, 'room')
+      if (roomHistory.length > 0) {
+        await sendEncryptedToSession(session, {
+          type: 'history-sync',
+          roomId: activeRoom,
+          messages: roomHistory.slice(-200)
+        })
+      }
+    }
+
+    dc.onclose = () => {
+      session.connected = false
+      syncConnectedPeers()
+    }
+
+    dc.onmessage = event => handleDataChannelMessage(session, event)
+    session.dc = dc
+  }
+
+  async function createPeerConnection(remoteUser: User, initiator: boolean): Promise<PeerSession> {
+    const existing = deps.peers.get(remoteUser.id)
+    if (existing) {
+      existing.pc.close()
+    }
+
+    const pc = new RTCPeerConnection(ICE_SERVERS)
+    let aesKey: CryptoKey | null = null
+
+    if (localKeys && remoteUser.publicKeyJwk) {
+      aesKey = await deriveSharedAesKey(localKeys.keyPair.privateKey, remoteUser.publicKeyJwk)
+    }
+
+    const session: PeerSession = {
+      user: remoteUser,
+      pc,
+      dc: null,
+      aesKey,
+      connected: false
+    }
+    deps.peers.set(remoteUser.id, session)
+    syncConnectedPeers()
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        sendSignal({
+          type: 'ice-candidate',
+          roomId: deps.getRoomId(),
+          from: deps.getCurrentUser().id,
+          to: remoteUser.id,
+          candidate: event.candidate.toJSON()
+        })
+      }
+    }
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        deps.peers.delete(remoteUser.id)
+        if (deps.activeDmPeer.value?.id === remoteUser.id) {
+          deps.activeDmPeer.value = null
+          deps.reloadChannelMessages()
+        }
+        syncConnectedPeers()
+      }
+    }
+
+    if (initiator) {
+      const dc = pc.createDataChannel('e2ee-p2p-stream', { ordered: true })
+      setupDataChannel(session, dc)
+
+      const offer = await pc.createOffer()
+      await pc.setLocalDescription(offer)
+      if (pc.localDescription && localKeys) {
+        sendSignal({
+          type: 'offer',
+          roomId: deps.getRoomId(),
+          from: deps.getCurrentUser().id,
+          to: remoteUser.id,
+          senderUser: {
+            ...toRaw(deps.getCurrentUser()),
+            publicKeyJwk: localKeys.publicKeyJwk,
+            safetyFingerprint: localFingerprint.value
+          },
+          sdp: pc.localDescription
+        })
+      }
+    } else {
+      pc.ondatachannel = (event) => {
+        setupDataChannel(session, event.channel)
+      }
+    }
+
+    return session
+  }
+
+  function approvePeer(targetUserId: string) {
+    const knock = pendingKnocks.value.find(k => k.id === targetUserId)
+    sendSignal({
+      type: 'admit-decision',
+      roomId: deps.getRoomId(),
+      targetUserId,
+      approved: true
+    })
+    toast.add({
+      title: 'User Admitted',
+      description: `Approved ${knock?.username || 'user'} to join #${deps.getRoomId()}`,
+      icon: 'i-heroicons-check-circle',
+      color: 'success'
+    })
+  }
+
+  function denyPeer(targetUserId: string) {
+    const knock = pendingKnocks.value.find(k => k.id === targetUserId)
+    sendSignal({
+      type: 'admit-decision',
+      roomId: deps.getRoomId(),
+      targetUserId,
+      approved: false
+    })
+    toast.add({
+      title: 'Request Declined',
+      description: `Declined join request from ${knock?.username || 'user'}`,
+      icon: 'i-heroicons-x-circle',
+      color: 'warning'
+    })
+  }
+
+  function kickPeer(targetUserId: string) {
+    const session = deps.peers.get(targetUserId)
+    sendSignal({
+      type: 'mod-action',
+      roomId: deps.getRoomId(),
+      action: 'kick',
+      targetUserId
+    })
+    if (session) {
+      toast.add({
+        title: 'User Removed',
+        description: `${session.user.username} was removed from #${deps.getRoomId()}`,
+        icon: 'i-heroicons-no-symbol',
+        color: 'error'
+      })
+      session.pc.close()
+      deps.peers.delete(targetUserId)
+      syncConnectedPeers()
+    }
+  }
+
+  function toggleRoomLock() {
+    sendSignal({
+      type: 'mod-action',
+      roomId: deps.getRoomId(),
+      action: 'toggle-lock'
+    })
+  }
+
+  function setRoomAccessMode(mode: RoomAccessMode) {
+    sendSignal({
+      type: 'mod-action',
+      roomId: deps.getRoomId(),
+      action: 'set-access-mode',
+      accessMode: mode
+    })
+  }
+
+  function cleanupPeers() {
+    for (const session of deps.peers.values()) {
+      session.pc.close()
+    }
+    deps.peers.clear()
+    pendingKnocks.value = []
+    deps.activeDmPeer.value = null
+    syncConnectedPeers()
+  }
+
+  async function connectRoom() {
+    if (import.meta.server || isUnmounting)
+      return
+
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+
+    cleanupPeers()
+    deps.clearTypingState()
+    deps.clearTransfers()
+    denialReason.value = ''
+    admissionState.value = 'connecting'
+
+    if (ws) {
+      ws.close()
+      ws = null
+    }
+
+    if (!localKeys) {
+      localKeys = await generateEphemeralKeys()
+      localFingerprint.value = localKeys.fingerprint
+    }
+
+    const activeRoom = deps.getRoomId()
+    const user = toRaw(deps.getCurrentUser())
+    const createAsHost = toValue(deps.options?.createAsHost)
+    const desiredMode = toValue(deps.options?.accessMode) || 'approval'
+
+    await deps.reloadChannelMessages()
+
+    const signalingUrl = config.public.signalingUrl
+    ws = new WebSocket(signalingUrl)
+
+    ws.onopen = () => {
+      const userPayload: User = {
+        ...user,
+        publicKeyJwk: localKeys!.publicKeyJwk,
+        safetyFingerprint: localFingerprint.value
+      }
+
+      if (createAsHost) {
+        sendSignal({
+          type: 'create-room',
+          roomId: activeRoom,
+          roomName: activeRoom,
+          accessMode: desiredMode,
+          user: userPayload
+        })
+      } else {
+        sendSignal({
+          type: 'join-request',
+          roomId: activeRoom,
+          user: userPayload
+        })
+      }
+    }
+
+    ws.onerror = () => {
+      toast.add({
+        title: 'Connection Error',
+        description: `Cannot reach ${signalingUrl}. Retrying...`,
+        icon: 'i-heroicons-exclamation-triangle',
+        color: 'error'
+      })
+    }
+
+    ws.onclose = () => {
+      if (!isUnmounting && admissionState.value !== 'denied' && admissionState.value !== 'kicked') {
+        reconnectTimer = setTimeout(() => {
+          connectRoom()
+        }, 3000)
+      }
+    }
+
+    ws.onmessage = async (event) => {
+      const msg = JSON.parse(event.data as string) as IncomingSignalMessage
+
+      switch (msg.type) {
+        case 'waiting-approval': {
+          admissionState.value = 'waiting-approval'
+          toast.add({
+            title: 'Waiting for Approval',
+            description: `Request sent to join #${activeRoom}.`,
+            icon: 'i-heroicons-hand-raised',
+            color: 'primary'
+          })
+          break
+        }
+
+        case 'denied': {
+          admissionState.value = 'denied'
+          denialReason.value = msg.reason || 'Access denied by host.'
+          toast.add({
+            title: 'Access Declined',
+            description: denialReason.value,
+            icon: 'i-heroicons-no-symbol',
+            color: 'error'
+          })
+          break
+        }
+
+        case 'kicked': {
+          admissionState.value = 'kicked'
+          denialReason.value = msg.reason || 'You were removed from this room.'
+          cleanupPeers()
+          toast.add({
+            title: 'Removed from Room',
+            description: denialReason.value,
+            icon: 'i-heroicons-no-symbol',
+            color: 'error'
+          })
+          break
+        }
+
+        case 'room-joined': {
+          admissionState.value = 'admitted'
+          isHost.value = Boolean(msg.isHost)
+          hostId.value = msg.hostId
+          roomLocked.value = Boolean(msg.locked)
+          roomAccessMode.value = msg.accessMode || 'open'
+
+          upsertSavedRoom({
+            id: activeRoom,
+            name: activeRoom,
+            role: msg.isHost ? 'host' : 'member',
+            accessMode: roomAccessMode.value,
+            joinedAt: Date.now()
+          })
+
+          const remotePeers = msg.peers.filter(p => p.id !== user.id)
+          toast.add({
+            title: `Joined #${activeRoom}`,
+            description: msg.isHost
+              ? `Joined as Host (${remotePeers.length} other user(s) online)`
+              : `Joined room (${remotePeers.length} user(s) online)`,
+            icon: 'i-heroicons-check-circle',
+            color: 'success'
+          })
+
+          for (const remoteUser of remotePeers) {
+            await createPeerConnection(remoteUser, true)
+          }
+          break
+        }
+
+        case 'pending-list': {
+          const prevCount = pendingKnocks.value.length
+          pendingKnocks.value = msg.pending || []
+          if (pendingKnocks.value.length > prevCount) {
+            const newest = pendingKnocks.value[pendingKnocks.value.length - 1]
+            if (newest) {
+              toast.add({
+                title: 'Join Request',
+                description: `${newest.username} wants to join #${activeRoom}`,
+                icon: 'i-heroicons-hand-raised',
+                color: 'primary',
+                actions: [
+                  {
+                    label: 'Admit',
+                    color: 'success',
+                    onClick: () => approvePeer(newest.id)
+                  }
+                ]
+              })
+            }
+          }
+          break
+        }
+
+        case 'room-lock-changed': {
+          roomLocked.value = Boolean(msg.locked)
+          toast.add({
+            title: roomLocked.value ? 'Room Locked' : 'Room Unlocked',
+            description: roomLocked.value
+              ? 'New join requests are blocked.'
+              : 'New users can now request to join.',
+            icon: roomLocked.value ? 'i-heroicons-lock-closed' : 'i-heroicons-lock-open',
+            color: roomLocked.value ? 'warning' : 'success'
+          })
+          break
+        }
+
+        case 'access-mode-changed': {
+          roomAccessMode.value = msg.accessMode
+          toast.add({
+            title: 'Entry Policy Updated',
+            description: `Room set to ${msg.accessMode === 'approval' ? 'Approval Required' : 'Open Link'}.`,
+            icon: 'i-heroicons-shield-check',
+            color: 'info'
+          })
+          break
+        }
+
+        case 'peer-joined': {
+          if (msg.user.id !== user.id && !deps.peers.has(msg.user.id)) {
+            toast.add({
+              title: `${msg.user.username} Joined`,
+              description: `Connecting in #${activeRoom}...`,
+              icon: 'i-heroicons-user-plus',
+              color: 'info'
+            })
+            await createPeerConnection(msg.user, false)
+          }
+          break
+        }
+
+        case 'peer-left': {
+          const session = deps.peers.get(msg.userId)
+          if (session) {
+            toast.add({
+              title: `${session.user.username} Left`,
+              description: `Disconnected from #${activeRoom}`,
+              icon: 'i-heroicons-user-minus',
+              color: 'neutral'
+            })
+            session.pc.close()
+            deps.peers.delete(msg.userId)
+            if (deps.activeDmPeer.value?.id === msg.userId) {
+              deps.activeDmPeer.value = null
+              await deps.reloadChannelMessages()
+            }
+            syncConnectedPeers()
+          }
+          break
+        }
+
+        case 'offer': {
+          if (msg.to !== user.id)
+            return
+          const senderUser: User = msg.senderUser || {
+            id: msg.from,
+            username: 'User',
+            avatarColor: 'indigo',
+            avatarUrl: ''
+          }
+          const session = await createPeerConnection(senderUser, false)
+          await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+          const answer = await session.pc.createAnswer()
+          await session.pc.setLocalDescription(answer)
+          if (session.pc.localDescription && localKeys) {
+            sendSignal({
+              type: 'answer',
+              roomId: activeRoom,
+              from: user.id,
+              to: msg.from,
+              senderUser: {
+                ...user,
+                publicKeyJwk: localKeys.publicKeyJwk,
+                safetyFingerprint: localFingerprint.value
+              },
+              sdp: session.pc.localDescription
+            })
+          }
+          break
+        }
+
+        case 'answer': {
+          if (msg.to !== user.id)
+            return
+          const session = deps.peers.get(msg.from)
+          if (session) {
+            if (msg.senderUser?.publicKeyJwk && localKeys && !session.aesKey) {
+              session.user = { ...session.user, ...msg.senderUser }
+              session.aesKey = await deriveSharedAesKey(
+                localKeys.keyPair.privateKey,
+                msg.senderUser.publicKeyJwk
+              )
+              syncConnectedPeers()
+            }
+            await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+          }
+          break
+        }
+
+        case 'ice-candidate': {
+          if (msg.to !== user.id)
+            return
+          const session = deps.peers.get(msg.from)
+          if (session && msg.candidate) {
+            await session.pc.addIceCandidate(new RTCIceCandidate(msg.candidate))
+          }
+          break
+        }
+      }
+    }
+  }
+
+  function dispose() {
+    isUnmounting = true
+    if (reconnectTimer)
+      clearTimeout(reconnectTimer)
+    ws?.close()
+    cleanupPeers()
+  }
+
+  return {
+    connectedPeers,
+    pendingKnocks,
+    admissionState,
+    denialReason,
+    isHost,
+    hostId,
+    roomLocked,
+    roomAccessMode,
+    localFingerprint,
+    connectRoom,
+    dispose,
+    approvePeer,
+    denyPeer,
+    kickPeer,
+    toggleRoomLock,
+    setRoomAccessMode
+  }
+}
