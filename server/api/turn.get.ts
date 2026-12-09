@@ -1,8 +1,14 @@
 // server/api/turn.get.ts
+interface IceServerEntry {
+  urls: string | string[]
+  username?: string
+  credential?: string
+}
+
 export default defineEventHandler(() => {
   const config = useRuntimeConfig()
 
-  const iceServers: RTCIceServer[] = [
+  const iceServers: IceServerEntry[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' }
   ]
