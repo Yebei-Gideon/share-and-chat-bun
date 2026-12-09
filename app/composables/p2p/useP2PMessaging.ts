@@ -3,6 +3,7 @@ import type { ChatMessage, FileItem, ReplyTarget, User } from '~/types/chat'
 import {
   deleteFileBlobFromIDB,
   getMessagesFromIDB,
+  getRoomWipeCutoff,
   markMessageDeletedInIDB,
   saveMessageToIDB
 } from '~/utils/storage'
@@ -56,12 +57,17 @@ export function useP2PMessaging(deps: {
       return
 
     const myId = deps.getCurrentUser().id
+    const wipeCutoff = getRoomWipeCutoff(activeRoom)
     const existingLocal = await getMessagesFromIDB(activeRoom, 'room')
     const existingIds = new Set(existingLocal.map(m => m.id))
 
     let addedCount = 0
     for (const rawMsg of incomingMessages) {
       if (!rawMsg?.id || existingIds.has(rawMsg.id))
+        continue
+
+      const msgTime = new Date(rawMsg.timestamp).getTime()
+      if (!Number.isNaN(msgTime) && msgTime <= wipeCutoff)
         continue
 
       const cleanMsg = sanitizeIncomingMessage(rawMsg, 'room', myId)

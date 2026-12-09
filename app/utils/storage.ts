@@ -4,6 +4,8 @@ import { generateLocalRandomUsername } from '~/utils/identity'
 
 const PROFILE_KEY = 'p2p_e2ee_profile'
 const ROOMS_KEY = 'p2p_saved_rooms'
+const WIPE_CUTOFFS_KEY = 'p2p_room_wipe_cutoffs'
+const GLOBAL_WIPE_KEY = 'p2p_global_wipe_cutoff'
 const DB_NAME = 'p2p_secure_vault'
 const DB_VERSION = 1
 const MESSAGES_STORE = 'messages'
@@ -91,6 +93,38 @@ export function removeSavedRoom(roomId: string): SavedRoom[] {
   const rooms = getSavedRooms().filter(r => r.id !== roomId)
   localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms))
   return rooms
+}
+
+export function getRoomWipeCutoff(roomId: string): number {
+  if (import.meta.server)
+    return 0
+  const globalCutoff = Number(localStorage.getItem(GLOBAL_WIPE_KEY) || 0)
+  try {
+    const raw = localStorage.getItem(WIPE_CUTOFFS_KEY)
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {}
+    return Math.max(globalCutoff, map[roomId] || 0)
+  } catch {
+    return globalCutoff
+  }
+}
+
+export function setRoomWipeCutoff(roomId: string, timestamp = Date.now()): void {
+  if (import.meta.server)
+    return
+  try {
+    const raw = localStorage.getItem(WIPE_CUTOFFS_KEY)
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {}
+    map[roomId] = timestamp
+    localStorage.setItem(WIPE_CUTOFFS_KEY, JSON.stringify(map))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function setGlobalWipeCutoff(timestamp = Date.now()): void {
+  if (import.meta.server)
+    return
+  localStorage.setItem(GLOBAL_WIPE_KEY, String(timestamp))
 }
 
 function openDB(): Promise<IDBDatabase> {

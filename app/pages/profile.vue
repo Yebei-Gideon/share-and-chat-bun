@@ -22,6 +22,8 @@ import {
   getStorageUsage,
   pruneOrphanedFiles,
   saveMessageToIDB,
+  setGlobalWipeCutoff,
+  setRoomWipeCutoff,
   updateUserProfile
 } from '~/utils/storage'
 
@@ -303,6 +305,7 @@ async function handleDeleteSingleFile(fileId: string, fileName: string) {
 
 async function handleClearRoomMessages(roomId: string) {
   await deleteMessagesByRoom(roomId)
+  setRoomWipeCutoff(roomId)
   p2pManager.clearRoomMessagesInMemory(roomId)
   if (import.meta.client) {
     localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({ roomId, at: Date.now() }))
@@ -330,6 +333,7 @@ async function handlePurgeRoom(roomId: string) {
     deleteMessagesByRoom(roomId),
     deleteFilesByRoom(roomId)
   ])
+  setRoomWipeCutoff(roomId)
   savedRooms.value = p2pManager.leaveRoom(roomId)
   if (import.meta.client) {
     localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({ roomId, at: Date.now() }))
@@ -373,6 +377,7 @@ async function handleExportVaultJson() {
 
 async function handleConfirmFullReset() {
   await clearAllVaultData()
+  setGlobalWipeCutoff()
   p2pManager.clearAllMessagesInMemory()
   if (import.meta.client) {
     localStorage.setItem('p2p_vault_wiped_at', String(Date.now()))
