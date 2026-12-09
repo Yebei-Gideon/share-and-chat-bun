@@ -16,6 +16,7 @@ import type { PeerSession } from './p2p/types'
 import { useP2PMessaging } from './p2p/useP2PMessaging'
 import { useP2PSignaling } from './p2p/useP2PSignaling'
 import { useP2PTransfer } from './p2p/useP2PTransfer'
+import { useSharedSignalingSocket } from './p2p/useSharedSignalingSocket'
 
 export interface ManagedRoomSession {
   roomId: string
@@ -215,13 +216,14 @@ function buildManagedRoomSession(
 
 export function useP2PManager() {
   const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
+  const sharedSocket = useSharedSignalingSocket()
 
   function bindGlobalCleanup() {
     if (import.meta.server || managerGlobalScope)
       return
     managerGlobalScope = effectScope(true)
     managerGlobalScope.run(() => {
-      useEventListener(window, 'beforeunload', () => {
+      useEventListener(window, 'pagehide', () => {
         for (const session of roomSessions.values()) {
           session.dispose()
         }
@@ -259,6 +261,7 @@ export function useP2PManager() {
         accessMode: room.accessMode
       })
     }
+    sharedSocket.verifyOrReconnectNow()
   }
 
   function setViewingRoom(roomId: string | null) {
@@ -268,6 +271,7 @@ export function useP2PManager() {
       if (session) {
         session.unreadCount.value = 0
       }
+      sharedSocket.verifyOrReconnectNow()
     }
   }
 
@@ -330,6 +334,7 @@ export function useP2PManager() {
   )
 
   return {
+    isSocketConnected: sharedSocket.isSocketConnected,
     ensureRoom,
     connectAllSavedRooms,
     setViewingRoom,

@@ -8,7 +8,7 @@ interface PeerInfo {
   safetyFingerprint?: string
 }
 
-interface SocketMeta {
+interface SocketRoomMeta {
   roomId: string
   userId: string
   username?: string
@@ -30,7 +30,7 @@ interface RoomState {
 
 const ROOM_IDLE_TTL_MS = 5 * 60 * 1000
 const rooms = new Map<string, RoomState>()
-const socketMeta = new WeakMap<object, SocketMeta>()
+const socketRooms = new WeakMap<object, Map<string, SocketRoomMeta>>()
 
 function log(scope: string, message: string, meta?: Record<string, unknown>) {
   const ts = new Date().toISOString()
@@ -49,6 +49,15 @@ function sendJson(peer: any, payload: unknown) {
   }
 }
 
+function getPeerRoomMap(peer: object): Map<string, SocketRoomMeta> {
+  let map = socketRooms.get(peer)
+  if (!map) {
+    map = new Map<string, SocketRoomMeta>()
+    socketRooms.set(peer, map)
+  }
+  return map
+}
+
 function broadcastPendingList(room: RoomState) {
   if (!room.hostPeer)
     return
@@ -64,6 +73,46 @@ function broadcastPendingList(room: RoomState) {
   })
 }
 
+function scheduleRoomCleanupIfEmpty(roomId: string, room: RoomState) {
+  if (room.approvedPeers.size === 0 && room.pendingKnocks.size === 0) {
+    if (room.cleanupTimer)
+      clearTimeout(room.cleanupTimer)
+    room.cleanupTimer = setTimeout(() => {
+      const current = rooms.get(roomId)
+      if (current && current.approvedPeers.size === 0 && current.pendingKnocks.size === 0) {
+        rooms.delete(roomId)
+        log('Room', 'Cleaned up idle room after TTL', { roomId })
+      }
+    }, ROOM_IDLE_TTL_MS)
+  }
+}
+
+function detachUserFromRoom(peer: object, roomId: string, userId: string) {
+  const room = rooms.get(roomId)
+  if (!room)
+    return
+
+  const pendingEntry = room.pendingKnocks.get(userId)
+  if (pendingEntry && pendingEntry.peer === peer) {
+    room.pendingKnocks.delete(userId)
+  }
+
+  const approvedEntry = room.approvedPeers.get(userId)
+  if (approvedEntry && approvedEntry.peer === peer) {
+    room.approvedPeers.delete(userId)
+    for (const [, peerEntry] of room.approvedPeers) {
+      sendJson(peerEntry.peer, {
+        type: 'peer-left',
+        roomId,
+        userId
+      })
+    }
+  }
+
+  broadcastPendingList(room)
+  scheduleRoomCleanupIfEmpty(roomId, room)
+}
+
 export default defineWebSocketHandler({
   open() {
     log('WS', 'New client socket connected')
@@ -75,6 +124,30 @@ export default defineWebSocketHandler({
       msg = JSON.parse(raw.text())
     } catch (err) {
       log('WS', 'Received malformed JSON message', { error: String(err) })
+      return
+    }
+
+    // 0. Heartbeat Ping/Pong
+    if (msg.type === 'ping') {
+      sendJson(peer, {
+        type: 'pong',
+        ts: msg.ts || Date.now()
+      })
+      return
+    }
+
+    // 0b. Explicit single-room leave over multiplexed socket
+    if (msg.type === 'leave-room' && msg.roomId) {
+      const peerRooms = getPeerRoomMap(peer)
+      const meta = peerRooms.get(msg.roomId)
+      if (meta) {
+        peerRooms.delete(msg.roomId)
+        detachUserFromRoom(peer, msg.roomId, meta.userId)
+        log('Room', 'Peer left channel gracefully', {
+          roomId: msg.roomId,
+          user: meta.username
+        })
+      }
       return
     }
 
@@ -122,8 +195,13 @@ export default defineWebSocketHandler({
         })
       }
 
+      const previousEntry = room.approvedPeers.get(msg.user.id)
       room.approvedPeers.set(msg.user.id, { peer, user: msg.user })
-      socketMeta.set(peer, { roomId: room.id, userId: msg.user.id, username: msg.user.username })
+      getPeerRoomMap(peer).set(room.id, {
+        roomId: room.id,
+        userId: msg.user.id,
+        username: msg.user.username
+      })
 
       const existingPeers = Array.from(room.approvedPeers.values())
         .filter(p => p.user.id !== msg.user.id)
@@ -138,6 +216,19 @@ export default defineWebSocketHandler({
         locked: room.locked,
         peers: existingPeers
       })
+
+      if (!previousEntry) {
+        for (const [peerId, peerEntry] of room.approvedPeers) {
+          if (peerId !== msg.user.id) {
+            sendJson(peerEntry.peer, {
+              type: 'peer-joined',
+              roomId: room.id,
+              user: msg.user
+            })
+          }
+        }
+      }
+
       broadcastPendingList(room)
       return
     }
@@ -201,7 +292,11 @@ export default defineWebSocketHandler({
         return
       }
 
-      socketMeta.set(peer, { roomId: room.id, userId: msg.user.id, username: msg.user.username })
+      getPeerRoomMap(peer).set(room.id, {
+        roomId: room.id,
+        userId: msg.user.id,
+        username: msg.user.username
+      })
 
       const canEnterDirectly = isHost || room.accessMode === 'open' || isPreviouslyApproved
 
@@ -267,7 +362,7 @@ export default defineWebSocketHandler({
     // 3. Moderator Admission Decision (Approve / Deny)
     if (msg.type === 'admit-decision' && msg.roomId && msg.targetUserId) {
       const room = rooms.get(msg.roomId)
-      const senderId = socketMeta.get(peer)?.userId
+      const senderId = getPeerRoomMap(peer).get(msg.roomId)?.userId
       if (!room || room.hostId !== senderId) {
         log('Moderator', 'Unauthorized admit-decision ignored', { roomId: msg.roomId, senderId })
         return
@@ -327,7 +422,7 @@ export default defineWebSocketHandler({
     // 4. Moderator Kick / Ban / Lock Controls
     if (msg.type === 'mod-action' && msg.roomId) {
       const room = rooms.get(msg.roomId)
-      const senderId = socketMeta.get(peer)?.userId
+      const senderId = getPeerRoomMap(peer).get(msg.roomId)?.userId
       if (!room || room.hostId !== senderId) {
         log('Moderator', 'Unauthorized mod-action ignored', { roomId: msg.roomId, senderId })
         return
@@ -401,43 +496,23 @@ export default defineWebSocketHandler({
   },
 
   close(peer, details) {
-    const data = socketMeta.get(peer)
+    const peerRooms = socketRooms.get(peer)
+    const roomIds = peerRooms ? Array.from(peerRooms.keys()) : []
+    const sampleMeta = peerRooms ? peerRooms.values().next().value : undefined
+
     log('WS', 'Client socket closed', {
       code: details.code,
       reason: details.reason || 'none',
-      user: data?.username,
-      roomId: data?.roomId
+      user: sampleMeta?.username,
+      rooms: roomIds
     })
 
-    if (!data)
-      return
-    const room = rooms.get(data.roomId)
-    if (!room)
+    if (!peerRooms)
       return
 
-    room.pendingKnocks.delete(data.userId)
-    if (room.approvedPeers.has(data.userId)) {
-      room.approvedPeers.delete(data.userId)
-      for (const [, peerEntry] of room.approvedPeers) {
-        sendJson(peerEntry.peer, {
-          type: 'peer-left',
-          roomId: data.roomId,
-          userId: data.userId
-        })
-      }
+    for (const [roomId, meta] of peerRooms.entries()) {
+      detachUserFromRoom(peer, roomId, meta.userId)
     }
-    broadcastPendingList(room)
-
-    if (room.approvedPeers.size === 0 && room.pendingKnocks.size === 0) {
-      if (room.cleanupTimer)
-        clearTimeout(room.cleanupTimer)
-      room.cleanupTimer = setTimeout(() => {
-        const current = rooms.get(data.roomId)
-        if (current && current.approvedPeers.size === 0 && current.pendingKnocks.size === 0) {
-          rooms.delete(data.roomId)
-          log('Room', 'Cleaned up idle room after TTL', { roomId: data.roomId })
-        }
-      }, ROOM_IDLE_TTL_MS)
-    }
+    peerRooms.clear()
   }
 })

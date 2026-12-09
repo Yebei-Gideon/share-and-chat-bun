@@ -48,7 +48,9 @@ export type EncryptedDataPayload
     | { type: 'file-end', transferId: string }
 
 export type OutgoingSignalMessage
-  = | { type: 'create-room', roomId: string, roomName: string, accessMode: RoomAccessMode, user: User }
+  = | { type: 'ping', ts: number }
+    | { type: 'leave-room', roomId: string }
+    | { type: 'create-room', roomId: string, roomName: string, accessMode: RoomAccessMode, user: User }
     | { type: 'join-request', roomId: string, user: User }
     | { type: 'admit-decision', roomId: string, targetUserId: string, approved: boolean }
     | { type: 'mod-action', roomId: string, action: 'kick', targetUserId: string }
@@ -59,22 +61,24 @@ export type OutgoingSignalMessage
     | { type: 'ice-candidate', roomId: string, from: string, to: string, candidate: RTCIceCandidateInit }
 
 export type IncomingSignalMessage
-  = | { type: 'waiting-approval' }
-    | { type: 'denied', reason?: string }
-    | { type: 'kicked', reason?: string }
+  = | { type: 'pong', ts?: number }
+    | { type: 'waiting-approval', roomId?: string }
+    | { type: 'denied', roomId?: string, reason?: string }
+    | { type: 'kicked', roomId?: string, reason?: string }
     | {
       type: 'room-joined'
+      roomId?: string
       isHost: boolean
       hostId: string
       locked: boolean
       accessMode?: RoomAccessMode
       peers: User[]
     }
-    | { type: 'pending-list', pending?: User[] }
-    | { type: 'room-lock-changed', locked: boolean }
-    | { type: 'access-mode-changed', accessMode: RoomAccessMode }
-    | { type: 'peer-joined', user: User }
-    | { type: 'peer-left', userId: string }
-    | { type: 'offer', from: string, to: string, senderUser?: User, sdp: RTCSessionDescriptionInit }
-    | { type: 'answer', from: string, to: string, senderUser?: User, sdp: RTCSessionDescriptionInit }
-    | { type: 'ice-candidate', from: string, to: string, candidate?: RTCIceCandidateInit }
+    | { type: 'pending-list', roomId?: string, pending?: User[] }
+    | { type: 'room-lock-changed', roomId?: string, locked: boolean }
+    | { type: 'access-mode-changed', roomId?: string, accessMode: RoomAccessMode }
+    | { type: 'peer-joined', roomId?: string, user: User }
+    | { type: 'peer-left', roomId?: string, userId: string }
+    | { type: 'offer', roomId?: string, from: string, to: string, senderUser?: User, sdp: RTCSessionDescriptionInit }
+    | { type: 'answer', roomId?: string, from: string, to: string, senderUser?: User, sdp: RTCSessionDescriptionInit }
+    | { type: 'ice-candidate', roomId?: string, from: string, to: string, candidate?: RTCIceCandidateInit }
