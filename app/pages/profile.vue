@@ -21,7 +21,6 @@ import {
   getSavedRooms,
   getStorageUsage,
   pruneOrphanedFiles,
-  removeSavedRoom,
   saveMessageToIDB,
   updateUserProfile
 } from '~/utils/storage'
@@ -29,6 +28,7 @@ import {
 const toast = useToast()
 const router = useRouter()
 const { copy, copied } = useClipboard()
+const p2pManager = useP2PManager()
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
@@ -52,7 +52,7 @@ const avatarLoadError = ref(false)
 const storageUsage = ref({ usedBytes: 0, quotaBytes: 0 })
 const storedMessages = ref<ChatMessage[]>([])
 const storedFiles = ref<StoredFileRecord[]>([])
-const savedRooms = ref<SavedRoom[]>([])
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
 const fileSearchQuery = ref('')
 const fileRoomFilter = ref<string>('all')
 const isLoadingStorage = ref(true)
@@ -303,6 +303,10 @@ async function handleDeleteSingleFile(fileId: string, fileName: string) {
 
 async function handleClearRoomMessages(roomId: string) {
   await deleteMessagesByRoom(roomId)
+  p2pManager.clearRoomMessagesInMemory(roomId)
+  if (import.meta.client) {
+    localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({ roomId, at: Date.now() }))
+  }
   await refreshStorageData()
   toast.add({
     title: `Cleared messages in #${roomId}`,
@@ -326,11 +330,14 @@ async function handlePurgeRoom(roomId: string) {
     deleteMessagesByRoom(roomId),
     deleteFilesByRoom(roomId)
   ])
-  removeSavedRoom(roomId)
+  savedRooms.value = p2pManager.leaveRoom(roomId)
+  if (import.meta.client) {
+    localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({ roomId, at: Date.now() }))
+  }
   await refreshStorageData()
   toast.add({
     title: `Purged #${roomId}`,
-    description: 'Removed saved room entry, messages, and cached files.',
+    description: 'Disconnected and removed saved room entry, messages, and cached files.',
     icon: 'i-heroicons-check-circle',
     color: 'success'
   })
@@ -366,6 +373,10 @@ async function handleExportVaultJson() {
 
 async function handleConfirmFullReset() {
   await clearAllVaultData()
+  p2pManager.clearAllMessagesInMemory()
+  if (import.meta.client) {
+    localStorage.setItem('p2p_vault_wiped_at', String(Date.now()))
+  }
   confirmResetOpen.value = false
   await refreshStorageData()
   toast.add({

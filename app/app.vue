@@ -17,6 +17,17 @@ function handleGlobalStorageSync(event: StorageEvent) {
   } else if (event.key === 'p2p_saved_rooms') {
     savedRooms.value = getSavedRooms()
     p2pManager.connectAllSavedRooms()
+  } else if (event.key === 'p2p_vault_wiped_at') {
+    p2pManager.clearAllMessagesInMemory()
+  } else if (event.key === 'p2p_vault_cleared_room' && event.newValue) {
+    try {
+      const payload = JSON.parse(event.newValue) as { roomId?: string }
+      if (payload.roomId) {
+        p2pManager.clearRoomMessagesInMemory(payload.roomId)
+      }
+    } catch {
+      // Ignore malformed storage payload
+    }
   }
 }
 

@@ -283,6 +283,21 @@ export function useP2PManager() {
     return removeSavedRoom(roomId)
   }
 
+  function clearRoomMessagesInMemory(roomId: string) {
+    const session = roomSessions.get(roomId)
+    if (session) {
+      session.messages.value = []
+      session.unreadCount.value = 0
+    }
+  }
+
+  function clearAllMessagesInMemory() {
+    for (const session of roomSessions.values()) {
+      session.messages.value = []
+      session.unreadCount.value = 0
+    }
+  }
+
   const roomStates = computed(() => {
     void roomRegistryVersion.value
     const map: Record<string, {
@@ -318,6 +333,8 @@ export function useP2PManager() {
     connectAllSavedRooms,
     setViewingRoom,
     leaveRoom,
+    clearRoomMessagesInMemory,
+    clearAllMessagesInMemory,
     roomStates,
     totalUnreadCount,
     activeConnectedRoomsCount
