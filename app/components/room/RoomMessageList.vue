@@ -62,7 +62,10 @@ function isMessageAlertingMe(msg: ChatMessage): boolean {
     ? props.messages.find(m => m.id === msg.replyTo!.id)
     : undefined
   const isReplyToMyMessage = original?.senderId === props.currentUser.id
-  const match = evaluateMessageNotification(msg, props.currentUser, { isReplyToMyMessage })
+  const match = evaluateMessageNotification(msg, props.currentUser, {
+    isReplyToMyMessage,
+    ignoreMuteSettings: true
+  })
   return match.shouldNotify && match.reason !== 'dm'
 }
 
@@ -230,7 +233,6 @@ function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
   return groups
 }
 
-// Memoized per message ID so Reka UI keeps stable references and anchor coordinates
 const menuItemsById = computed<Record<string, ContextMenuItem[][]>>(() => {
   const map: Record<string, ContextMenuItem[][]> = {}
   for (const msg of props.messages) {
@@ -256,7 +258,7 @@ function handleDropdownOpenChange(msgId: string, open: boolean) {
 }
 
 function handleTouchSheetSelect(item: ContextMenuItem) {
-  item.onSelect?.(new Event('select'))
+  item.onSelect?.(new globalThis.Event('select'))
   touchSheetMessage.value = null
 }
 
@@ -494,7 +496,7 @@ onBeforeUnmount(() => {
               @touchend="handleTouchEnd"
               @touchcancel="handleTouchEnd"
             >
-              <!-- Reply Quote (Clickable to jump to original) -->
+              <!-- Reply Quote -->
               <button
                 v-if="msg.replyTo"
                 type="button"

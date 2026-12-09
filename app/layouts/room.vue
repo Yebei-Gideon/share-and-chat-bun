@@ -1,8 +1,14 @@
 <!-- app/layouts/room.vue -->
 <script setup lang="ts">
-import type { CommandPaletteGroup, NavigationMenuItem } from '@nuxt/ui'
+import type { CommandPaletteGroup, ContextMenuItem } from '@nuxt/ui'
+import { useClipboard } from '@vueuse/core'
 import type { ChatMessage, SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
+import {
+  getMutedChannels,
+  isChannelMuted,
+  setChannelMuted
+} from '~/utils/notifications'
 import {
   getOrCreateUserProfile,
   getSavedRooms,
@@ -13,6 +19,7 @@ import {
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const { copy } = useClipboard()
 const p2pManager = useP2PManager()
 
 const currentUser = useState<User>('p2p_user', () => ({
@@ -22,6 +29,7 @@ const currentUser = useState<User>('p2p_user', () => ({
   avatarUrl: ''
 }))
 const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
+const mutedChannels = useState<string[]>('p2p_muted_channels_state', () => [])
 const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
 
 const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
@@ -38,11 +46,25 @@ async function refreshVaultStats() {
   vaultStats.value = await getStorageUsage()
 }
 
+function handleStorageSync(event: StorageEvent) {
+  if (event.key === 'p2p_muted_channels') {
+    mutedChannels.value = getMutedChannels()
+  }
+}
+
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
+  mutedChannels.value = getMutedChannels()
   p2pManager.connectAllSavedRooms()
+  window.addEventListener('storage', handleStorageSync)
   await refreshVaultStats()
+})
+
+onBeforeUnmount(() => {
+  if (import.meta.client) {
+    window.removeEventListener('storage', handleStorageSync)
+  }
 })
 
 const activeRoomSlug = computed(() => String(route.params.id || ''))
@@ -54,32 +76,78 @@ const filteredSavedRooms = computed(() => {
   return savedRooms.value.filter(r => r.name.toLowerCase().includes(q))
 })
 
-const channelNavItems = computed<NavigationMenuItem[]>(() =>
-  filteredSavedRooms.value.map((room) => {
-    const state = p2pManager.roomStates.value[room.id]
-    const unread = state?.unreadCount ?? 0
-    const knocks = state?.pendingKnockCount ?? 0
-    const isConnected = state?.admissionState === 'admitted'
+function isRoomMuted(roomId: string): boolean {
+  return mutedChannels.value.includes(roomId)
+}
 
-    let badge: NavigationMenuItem['badge']
-    if (unread > 0) {
-      badge = { label: String(unread), color: 'primary', variant: 'solid', class: 'rounded-none font-mono' }
-    } else if (knocks > 0) {
-      badge = { label: `${knocks} req`, color: 'warning', variant: 'subtle', class: 'rounded-none font-mono' }
-    } else if (isConnected) {
-      badge = { label: `${state?.peerCount ?? 0}`, color: 'success', variant: 'subtle', class: 'rounded-none font-mono' }
-    }
-
-    return {
-      label: room.name,
-      icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
-      badge,
-      active: activeRoomSlug.value === room.id,
-      to: `/room/${room.id}`,
-      class: 'rounded-none'
-    }
+function handleToggleChannelMute(room: SavedRoom) {
+  const nextMuted = !isChannelMuted(room.id)
+  mutedChannels.value = setChannelMuted(room.id, nextMuted)
+  toast.add({
+    title: nextMuted ? `Muted #${room.name}` : `Unmuted #${room.name}`,
+    description: nextMuted
+      ? 'You will not receive sound chimes or popups for this channel.'
+      : 'Notifications enabled for @mentions and replies in this channel.',
+    icon: nextMuted ? 'i-heroicons-bell-slash' : 'i-heroicons-bell',
+    color: 'neutral'
   })
-)
+}
+
+function handleLeaveSpecificRoom(roomId: string) {
+  savedRooms.value = p2pManager.leaveRoom(roomId)
+  toast.add({
+    title: `Left #${roomId}`,
+    description: 'Disconnected from room.',
+    icon: 'i-heroicons-arrow-right-on-rectangle',
+    color: 'neutral'
+  })
+  if (activeRoomSlug.value === roomId) {
+    const fallback = savedRooms.value[0]
+    router.push(fallback ? `/room/${fallback.id}` : '/')
+  }
+}
+
+function getChannelContextMenuItems(room: SavedRoom): ContextMenuItem[][] {
+  const muted = isRoomMuted(room.id)
+  return [
+    [
+      {
+        label: `Open #${room.name}`,
+        icon: 'i-heroicons-arrow-top-right-on-square',
+        onSelect: () => router.push(`/room/${room.id}`)
+      },
+      {
+        label: muted ? 'Unmute Notifications' : 'Mute Notifications',
+        icon: muted ? 'i-heroicons-bell' : 'i-heroicons-bell-slash',
+        onSelect: () => handleToggleChannelMute(room)
+      },
+      {
+        label: 'Copy Invite Link',
+        icon: 'i-heroicons-link',
+        onSelect: async () => {
+          if (!import.meta.client)
+            return
+          const url = `${window.location.origin}/room/${room.id}`
+          await copy(url)
+          toast.add({
+            title: 'Invite link copied',
+            description: url,
+            icon: 'i-heroicons-clipboard-document-check',
+            color: 'primary'
+          })
+        }
+      }
+    ],
+    [
+      {
+        label: `Leave #${room.name}`,
+        icon: 'i-heroicons-arrow-right-on-rectangle',
+        color: 'error',
+        onSelect: () => handleLeaveSpecificRoom(room.id)
+      }
+    ]
+  ]
+}
 
 const searchGroups = computed<CommandPaletteGroup[]>(() => {
   const groups: CommandPaletteGroup[] = [
@@ -89,7 +157,9 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
       items: savedRooms.value.map(room => ({
         id: `room-${room.id}`,
         label: `#${room.name}`,
-        suffix: p2pManager.roomStates.value[room.id]?.admissionState === 'admitted' ? 'Connected' : 'Saved',
+        suffix: isRoomMuted(room.id)
+          ? 'Muted'
+          : (p2pManager.roomStates.value[room.id]?.admissionState === 'admitted' ? 'Connected' : 'Saved'),
         icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
         onSelect: () => router.push(`/room/${room.id}`)
       }))
@@ -153,7 +223,7 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
       },
       {
         id: 'act-profile',
-        label: 'Customize Profile & Avatar',
+        label: 'Profile, Notifications & Storage',
         suffix: currentUser.value.username,
         icon: 'i-heroicons-user-circle',
         onSelect: () => router.push('/profile')
@@ -210,15 +280,7 @@ function handleLeaveCurrentRoom() {
   const target = activeRoomSlug.value
   if (!target)
     return
-  savedRooms.value = p2pManager.leaveRoom(target)
-  toast.add({
-    title: `Left #${target}`,
-    description: 'Disconnected from room.',
-    icon: 'i-heroicons-arrow-right-on-rectangle',
-    color: 'neutral'
-  })
-  const fallback = savedRooms.value[0]
-  router.push(fallback ? `/room/${fallback.id}` : '/')
+  handleLeaveSpecificRoom(target)
 }
 </script>
 
@@ -313,14 +375,86 @@ function handleLeaveCurrentRoom() {
             />
           </div>
 
-          <UNavigationMenu
-            :collapsed="collapsed"
-            :items="channelNavItems"
-            orientation="vertical"
-            :ui="{
-              link: 'rounded-none'
-            }"
-          />
+          <!-- Channel List with Right-Click Context Menu -->
+          <nav
+            aria-label="Saved channels"
+            class="space-y-1"
+          >
+            <UContextMenu
+              v-for="room in filteredSavedRooms"
+              :key="room.id"
+              :items="getChannelContextMenuItems(room)"
+              :ui="{ content: 'rounded-none' }"
+            >
+              <NuxtLink
+                :to="`/room/${room.id}`"
+                class="flex items-center justify-between gap-2 px-2.5 py-2 text-xs border transition-colors focus-visible:outline-2 focus-visible:outline-primary"
+                :class="[
+                  activeRoomSlug === room.id
+                    ? 'border-primary bg-primary/10 text-highlighted font-bold'
+                    : 'border-transparent hover:border-default hover:bg-default text-muted hover:text-highlighted',
+                  collapsed ? 'justify-center px-1.5' : ''
+                ]"
+                :title="collapsed ? `#${room.name}${isRoomMuted(room.id) ? ' (Muted)' : ''}` : undefined"
+              >
+                <div class="flex items-center gap-2 min-w-0">
+                  <UIcon
+                    :name="room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag'"
+                    class="w-4 h-4 flex-shrink-0"
+                    :class="activeRoomSlug === room.id ? 'text-primary' : ''"
+                  />
+                  <span
+                    v-if="!collapsed"
+                    class="truncate"
+                  >
+                    {{ room.name }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="!collapsed"
+                  class="flex items-center gap-1 flex-shrink-0"
+                >
+                  <UIcon
+                    v-if="isRoomMuted(room.id)"
+                    name="i-heroicons-bell-slash"
+                    class="w-3.5 h-3.5 text-muted"
+                    aria-label="Notifications muted"
+                  />
+
+                  <UBadge
+                    v-if="(p2pManager.roomStates.value[room.id]?.unreadCount ?? 0) > 0"
+                    color="primary"
+                    variant="solid"
+                    size="xs"
+                    class="rounded-none font-mono"
+                  >
+                    {{ p2pManager.roomStates.value[room.id]?.unreadCount }}
+                  </UBadge>
+
+                  <UBadge
+                    v-else-if="(p2pManager.roomStates.value[room.id]?.pendingKnockCount ?? 0) > 0"
+                    color="warning"
+                    variant="subtle"
+                    size="xs"
+                    class="rounded-none font-mono"
+                  >
+                    {{ p2pManager.roomStates.value[room.id]?.pendingKnockCount }} req
+                  </UBadge>
+
+                  <UBadge
+                    v-else-if="p2pManager.roomStates.value[room.id]?.admissionState === 'admitted'"
+                    color="success"
+                    variant="subtle"
+                    size="xs"
+                    class="rounded-none font-mono"
+                  >
+                    {{ p2pManager.roomStates.value[room.id]?.peerCount ?? 0 }}
+                  </UBadge>
+                </div>
+              </NuxtLink>
+            </UContextMenu>
+          </nav>
         </div>
 
         <USeparator />
@@ -363,7 +497,7 @@ function handleLeaveCurrentRoom() {
         <NuxtLink
           to="/profile"
           class="flex items-center gap-2.5 p-2 rounded-none bg-default border border-default hover:border-primary transition-colors w-full text-left focus-visible:outline-2 focus-visible:outline-primary"
-          aria-label="Customize profile and avatar"
+          aria-label="Customize profile, notifications, and storage"
         >
           <UChip
             color="success"
@@ -385,7 +519,7 @@ function handleLeaveCurrentRoom() {
               {{ currentUser.username }}
             </p>
             <p class="text-[10px] font-mono text-muted truncate">
-              PROFILE &amp; AVATAR
+              PROFILE &amp; ALERTS
             </p>
           </div>
           <UIcon

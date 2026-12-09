@@ -1,7 +1,8 @@
 // app/utils/notifications.ts
 import type { ChatMessage, User } from '~/types/chat'
 
-const MUTE_STORAGE_KEY = 'p2p_notifications_muted'
+export const MUTE_STORAGE_KEY = 'p2p_notifications_muted'
+export const MUTED_CHANNELS_STORAGE_KEY = 'p2p_muted_channels'
 
 export type NotificationTriggerReason = 'mention-all' | 'mention-user' | 'reply' | 'dm'
 
@@ -29,7 +30,7 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
- * Call once on user interaction (e.g. clicking Send or joining a room) so browsers allow audio playback.
+ * Call once on user interaction so browsers allow Web Audio playback.
  */
 export function unlockNotificationAudio(): void {
   getAudioContext()
@@ -45,6 +46,57 @@ export function setNotificationsMuted(muted: boolean): void {
   if (import.meta.server)
     return
   localStorage.setItem(MUTE_STORAGE_KEY, muted ? 'true' : 'false')
+}
+
+export function getMutedChannels(): string[] {
+  if (import.meta.server)
+    return []
+  try {
+    const raw = localStorage.getItem(MUTED_CHANNELS_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function isChannelMuted(roomId: string): boolean {
+  if (!roomId)
+    return false
+  return getMutedChannels().includes(roomId)
+}
+
+export function setChannelMuted(roomId: string, muted: boolean): string[] {
+  if (import.meta.server || !roomId)
+    return []
+  const current = new Set(getMutedChannels())
+  if (muted) {
+    current.add(roomId)
+  } else {
+    current.delete(roomId)
+  }
+  const next = Array.from(current)
+  localStorage.setItem(MUTED_CHANNELS_STORAGE_KEY, JSON.stringify(next))
+  return next
+}
+
+export function toggleChannelMuted(roomId: string): boolean {
+  const nextMuted = !isChannelMuted(roomId)
+  setChannelMuted(roomId, nextMuted)
+  return nextMuted
+}
+
+export function clearAllMutedChannels(): void {
+  if (import.meta.server)
+    return
+  localStorage.setItem(MUTED_CHANNELS_STORAGE_KEY, JSON.stringify([]))
+}
+
+export function getBrowserNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (import.meta.server || typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported'
+  }
+  return Notification.permission
 }
 
 export async function requestBrowserNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
@@ -69,7 +121,6 @@ export function playNotificationSound(reason: NotificationTriggerReason): void {
 
   const now = ctx.currentTime
 
-  // Distinct tone patterns:
   // - mention-all: 3-note rising triad (C5 -> E5 -> G5)
   // - reply / mention-user / dm: crisp 2-note chime (E5 -> B5)
   const notes = reason === 'mention-all'
@@ -107,15 +158,22 @@ function escapeRegex(value: string): string {
 }
 
 /**
- * Evaluates whether an incoming message should alert the current user.
+ * Evaluates whether an incoming message should alert the current user,
+ * respecting global and per-channel mute settings.
  */
 export function evaluateMessageNotification(
   msg: ChatMessage,
   currentUser: User,
-  options?: { isReplyToMyMessage?: boolean }
+  options?: { isReplyToMyMessage?: boolean, ignoreMuteSettings?: boolean }
 ): NotificationMatch {
   if (!msg || msg.isDeleted || msg.senderId === currentUser.id) {
     return { shouldNotify: false, reason: null, label: '' }
+  }
+
+  if (!options?.ignoreMuteSettings) {
+    if (isNotificationsMuted() || isChannelMuted(msg.roomId)) {
+      return { shouldNotify: false, reason: null, label: '' }
+    }
   }
 
   const text = msg.content || ''
@@ -179,7 +237,7 @@ export function showDesktopNotification(title: string, body: string, tag?: strin
     const notification = new Notification(title, {
       body: body.slice(0, 140),
       tag,
-      silent: true // We play our own custom Web Audio chime
+      silent: true
     })
     notification.onclick = () => {
       window.focus()

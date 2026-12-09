@@ -11,6 +11,17 @@ import {
   fetchRandomUsername
 } from '~/utils/identity'
 import {
+  clearAllMutedChannels,
+  getBrowserNotificationPermission,
+  getMutedChannels,
+  isNotificationsMuted,
+  playNotificationSound,
+  requestBrowserNotificationPermission,
+  setChannelMuted,
+  setNotificationsMuted,
+  unlockNotificationAudio
+} from '~/utils/notifications'
+import {
   clearAllVaultData,
   deleteFileBlobFromIDB,
   deleteFilesByRoom,
@@ -49,6 +60,11 @@ const useCustomUrl = ref(false)
 const updatePastLocalMessages = ref(true)
 const isGeneratingName = ref(false)
 const avatarLoadError = ref(false)
+
+// Notification preferences
+const browserNotifPermission = ref<NotificationPermission | 'unsupported'>('default')
+const globalMuted = ref(false)
+const mutedChannels = useState<string[]>('p2p_muted_channels_state', () => [])
 
 // Storage telemetry & records
 const storageUsage = ref({ usedBytes: 0, quotaBytes: 0 })
@@ -209,12 +225,79 @@ onMounted(async () => {
   draftColor.value = profile.avatarColor || 'indigo'
   avatarSeed.value = profile.username
   detectProviderFromUrl(profile.avatarUrl)
+
+  browserNotifPermission.value = getBrowserNotificationPermission()
+  globalMuted.value = isNotificationsMuted()
+  mutedChannels.value = getMutedChannels()
+
   await refreshStorageData()
 })
 
 watch([selectedProviderId, avatarSeed, customAvatarUrl, useCustomUrl], () => {
   avatarLoadError.value = false
 })
+
+async function handleRequestBrowserNotifPermission() {
+  unlockNotificationAudio()
+  browserNotifPermission.value = await requestBrowserNotificationPermission()
+  if (browserNotifPermission.value === 'granted') {
+    playNotificationSound('mention-user')
+    toast.add({
+      title: 'Browser notifications enabled',
+      description: 'You will receive desktop popups and sound chimes for @mentions and replies.',
+      icon: 'i-heroicons-bell-alert',
+      color: 'success'
+    })
+  } else if (browserNotifPermission.value === 'denied') {
+    toast.add({
+      title: 'Notifications blocked by browser',
+      description: 'Allow notifications in your browser address bar site settings and reload.',
+      icon: 'i-heroicons-exclamation-triangle',
+      color: 'warning'
+    })
+  }
+}
+
+function handleToggleGlobalMute(muted: boolean) {
+  globalMuted.value = muted
+  setNotificationsMuted(muted)
+  if (!muted) {
+    unlockNotificationAudio()
+    playNotificationSound('mention-user')
+  }
+  toast.add({
+    title: muted ? 'All channel notifications muted' : 'Notifications enabled across channels',
+    icon: muted ? 'i-heroicons-bell-slash' : 'i-heroicons-bell',
+    color: 'neutral'
+  })
+}
+
+function handleToggleSpecificChannel(roomId: string) {
+  const nextMuted = !mutedChannels.value.includes(roomId)
+  mutedChannels.value = setChannelMuted(roomId, nextMuted)
+  if (!nextMuted && !globalMuted.value) {
+    unlockNotificationAudio()
+  }
+}
+
+function handleEnableAllSpecificChannels() {
+  globalMuted.value = false
+  setNotificationsMuted(false)
+  clearAllMutedChannels()
+  mutedChannels.value = []
+  unlockNotificationAudio()
+  playNotificationSound('mention-all')
+  toast.add({
+    title: 'Notifications enabled for all channels',
+    icon: 'i-heroicons-bell-alert',
+    color: 'success'
+  })
+}
+
+function handleTestSound() {
+  unlockNotificationAudio()
+  playNotificationSound('mention-all')
+}
 
 async function handleGenerateRandomUsername() {
   isGeneratingName.value = true
@@ -260,10 +343,8 @@ async function handleSaveProfile() {
     avatarUrl: finalAvatarUrl
   })
 
-  // Reflect immediately across global state & active P2P sessions
   currentUser.value = { ...updated }
 
-  // Optionally update local messages sent by this user so history updates immediately
   if (updatePastLocalMessages.value) {
     const myMessages = storedMessages.value.filter(m => m.senderId === updated.id)
     for (const msg of myMessages) {
@@ -418,7 +499,7 @@ async function handleConfirmFullReset() {
             class="w-4 h-4 text-primary flex-shrink-0"
           />
           <h1 class="text-sm font-bold truncate">
-            Identity &amp; Storage Vault
+            Identity, Alerts &amp; Storage Vault
           </h1>
         </div>
       </div>
@@ -697,7 +778,159 @@ async function handleConfirmFullReset() {
         </div>
       </section>
 
-      <!-- SECTION 2: GRANULAR STORAGE MANAGEMENT -->
+      <!-- SECTION 2: NOTIFICATION & MENTION PREFERENCES -->
+      <section
+        aria-labelledby="notifications-heading"
+        class="border border-default bg-default divide-y divide-default"
+      >
+        <div class="px-5 py-4 bg-elevated/30 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="text-[10px] font-mono font-bold uppercase tracking-widest text-warning block">
+              @all • @{{ currentUser.username }} • Replies • DMs
+            </span>
+            <h2
+              id="notifications-heading"
+              class="text-base font-bold text-highlighted"
+            >
+              Channel Notification Preferences
+            </h2>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <UButton
+              icon="i-heroicons-speaker-wave"
+              color="neutral"
+              variant="outline"
+              size="xs"
+              class="rounded-none font-mono"
+              :disabled="globalMuted"
+              @click="handleTestSound"
+            >
+              Test Chime
+            </UButton>
+
+            <UButton
+              v-if="browserNotifPermission !== 'granted' && browserNotifPermission !== 'unsupported'"
+              icon="i-heroicons-bell-alert"
+              color="primary"
+              variant="solid"
+              size="xs"
+              class="rounded-none font-mono"
+              @click="handleRequestBrowserNotifPermission"
+            >
+              Allow Desktop Popups
+            </UButton>
+
+            <UBadge
+              v-else-if="browserNotifPermission === 'granted'"
+              color="success"
+              variant="subtle"
+              size="xs"
+              icon="i-heroicons-check-circle"
+              class="rounded-none font-mono"
+            >
+              Desktop Popups Allowed
+            </UBadge>
+          </div>
+        </div>
+
+        <div class="p-5 space-y-5">
+          <!-- Global All-Channels Master Toggle -->
+          <div class="p-4 border border-default bg-elevated/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1">
+              <p class="text-sm font-bold text-highlighted">
+                All Channels Notifications
+              </p>
+              <p class="text-xs text-muted">
+                Play chimes and show alerts when someone mentions <span class="font-mono text-highlighted">@all</span>, <span class="font-mono text-highlighted">@{{ currentUser.username }}</span>, replies to your messages, or sends a DM.
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <UButton
+                size="xs"
+                :color="!globalMuted ? 'primary' : 'neutral'"
+                :variant="!globalMuted ? 'solid' : 'outline'"
+                icon="i-heroicons-bell"
+                class="rounded-none font-mono"
+                @click="handleToggleGlobalMute(false)"
+              >
+                Enabled
+              </UButton>
+              <UButton
+                size="xs"
+                :color="globalMuted ? 'error' : 'neutral'"
+                :variant="globalMuted ? 'solid' : 'outline'"
+                icon="i-heroicons-bell-slash"
+                class="rounded-none font-mono"
+                @click="handleToggleGlobalMute(true)"
+              >
+                Mute All
+              </UButton>
+            </div>
+          </div>
+
+          <!-- Per-Channel Notification Overrides -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-mono font-bold uppercase tracking-wider text-muted">
+                Specific Channel Rules ({{ savedRooms.length }})
+              </span>
+              <UButton
+                v-if="mutedChannels.length > 0 || globalMuted"
+                size="xs"
+                color="primary"
+                variant="ghost"
+                class="rounded-none font-mono"
+                @click="handleEnableAllSpecificChannels"
+              >
+                Unmute All Channels
+              </UButton>
+            </div>
+
+            <div
+              v-if="savedRooms.length === 0"
+              class="p-4 border border-dashed border-default text-xs text-muted text-center"
+            >
+              No saved channels yet. Join or create a channel to customize per-channel alerts.
+            </div>
+
+            <div
+              v-else
+              class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+            >
+              <div
+                v-for="room in savedRooms"
+                :key="room.id"
+                class="p-3 border border-default bg-default flex items-center justify-between gap-3"
+              >
+                <div class="min-w-0">
+                  <p class="font-mono text-xs font-bold text-highlighted truncate">
+                    #{{ room.name }}
+                  </p>
+                  <p class="text-[11px] font-mono text-muted">
+                    {{ globalMuted || mutedChannels.includes(room.id) ? 'Muted' : 'Alerts Active' }}
+                  </p>
+                </div>
+
+                <UButton
+                  size="xs"
+                  :color="globalMuted || mutedChannels.includes(room.id) ? 'neutral' : 'primary'"
+                  :variant="globalMuted || mutedChannels.includes(room.id) ? 'outline' : 'soft'"
+                  :icon="globalMuted || mutedChannels.includes(room.id) ? 'i-heroicons-bell-slash' : 'i-heroicons-bell'"
+                  class="rounded-none font-mono flex-shrink-0"
+                  :disabled="globalMuted"
+                  @click="handleToggleSpecificChannel(room.id)"
+                >
+                  {{ mutedChannels.includes(room.id) ? 'Unmute' : 'Active' }}
+                </UButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: GRANULAR STORAGE MANAGEMENT -->
       <section
         aria-labelledby="storage-heading"
         class="border border-default bg-default divide-y divide-default"
