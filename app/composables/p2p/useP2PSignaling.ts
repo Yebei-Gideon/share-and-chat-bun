@@ -19,6 +19,12 @@ import { p2pLog, sendEncryptedToSession } from './utils'
 
 type FileStartPayload = Extract<EncryptedDataPayload, { type: 'file-start' }>
 
+interface PeerSignalingMeta {
+  pendingIceCandidates: RTCIceCandidateInit[]
+  makingOffer: boolean
+  ignoreOffer: boolean
+}
+
 export function useP2PSignaling(deps: {
   peers: Map<string, PeerSession>
   getRoomId: () => string
@@ -54,7 +60,39 @@ export function useP2PSignaling(deps: {
   let rtcConfig: RTCConfiguration = ICE_SERVERS
   let isDisposed = false
   let hasJoinedOnce = false
+
   const iceRestartTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const peerSignalingMeta = new Map<string, PeerSignalingMeta>()
+
+  function getOrCreateSignalingMeta(userId: string): PeerSignalingMeta {
+    let meta = peerSignalingMeta.get(userId)
+    if (!meta) {
+      meta = {
+        pendingIceCandidates: [],
+        makingOffer: false,
+        ignoreOffer: false
+      }
+      peerSignalingMeta.set(userId, meta)
+    }
+    return meta
+  }
+
+  async function flushPendingIceCandidates(userId: string, pc: RTCPeerConnection) {
+    const meta = peerSignalingMeta.get(userId)
+    if (!meta || meta.pendingIceCandidates.length === 0 || !pc.remoteDescription)
+      return
+
+    const queued = meta.pendingIceCandidates.splice(0, meta.pendingIceCandidates.length)
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate))
+      } catch (err) {
+        if (!meta.ignoreOffer) {
+          p2pLog('WebRTC', 'Failed applying queued ICE candidate', err)
+        }
+      }
+    }
+  }
 
   async function resolveIceConfig() {
     try {
@@ -215,8 +253,44 @@ export function useP2PSignaling(deps: {
     }
   }
 
+  async function sendOfferForSession(session: PeerSession, remoteUserId: string, iceRestart = false) {
+    if (!localKeys || session.pc.signalingState === 'closed')
+      return
+
+    const meta = getOrCreateSignalingMeta(remoteUserId)
+    try {
+      meta.makingOffer = true
+      const offer = await session.pc.createOffer(iceRestart ? { iceRestart: true } : undefined)
+      if (session.pc.signalingState !== 'stable' && !iceRestart)
+        return
+
+      await session.pc.setLocalDescription(offer)
+      if (session.pc.localDescription) {
+        sendSignal({
+          type: 'offer',
+          roomId: deps.getRoomId(),
+          from: deps.getCurrentUser().id,
+          to: remoteUserId,
+          senderUser: {
+            ...toRaw(deps.getCurrentUser()),
+            publicKeyJwk: localKeys.publicKeyJwk,
+            safetyFingerprint: localFingerprint.value
+          },
+          sdp: session.pc.localDescription
+        })
+      }
+    } catch (err) {
+      p2pLog('WebRTC', 'Failed creating/sending offer', err)
+    } finally {
+      meta.makingOffer = false
+    }
+  }
+
   async function createPeerConnection(remoteUser: User, initiator: boolean): Promise<PeerSession> {
     clearIceRestartTimer(remoteUser.id)
+    peerSignalingMeta.delete(remoteUser.id)
+    const meta = getOrCreateSignalingMeta(remoteUser.id)
+
     const existing = deps.peers.get(remoteUser.id)
     if (existing) {
       existing.pc.close()
@@ -262,34 +336,21 @@ export function useP2PSignaling(deps: {
         clearIceRestartTimer(remoteUser.id)
         const timer = setTimeout(async () => {
           iceRestartTimers.delete(remoteUser.id)
-          if (pc.connectionState === 'disconnected' && initiator && localKeys) {
-            try {
+          if (pc.connectionState === 'disconnected' && localKeys) {
+            const isPolite = deps.getCurrentUser().id < remoteUser.id
+            if (initiator || isPolite) {
               p2pLog('WebRTC', `Attempting ICE restart with ${remoteUser.username}`)
-              const offer = await pc.createOffer({ iceRestart: true })
-              await pc.setLocalDescription(offer)
-              if (pc.localDescription) {
-                sendSignal({
-                  type: 'offer',
-                  roomId: deps.getRoomId(),
-                  from: deps.getCurrentUser().id,
-                  to: remoteUser.id,
-                  senderUser: {
-                    ...toRaw(deps.getCurrentUser()),
-                    publicKeyJwk: localKeys.publicKeyJwk,
-                    safetyFingerprint: localFingerprint.value
-                  },
-                  sdp: pc.localDescription
-                })
-              }
-            } catch {}
+              await sendOfferForSession(session, remoteUser.id, true)
+            }
           }
-        }, 2500)
+        }, 2000)
         iceRestartTimers.set(remoteUser.id, timer)
         return
       }
 
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         clearIceRestartTimer(remoteUser.id)
+        peerSignalingMeta.delete(remoteUser.id)
         deps.clearPeerTyping(remoteUser.id)
         deps.peers.delete(remoteUser.id)
         if (deps.activeDmPeer.value?.id === remoteUser.id) {
@@ -303,24 +364,9 @@ export function useP2PSignaling(deps: {
     if (initiator) {
       const dc = pc.createDataChannel('e2ee-p2p-stream', { ordered: true })
       setupDataChannel(session, dc)
-
-      const offer = await pc.createOffer()
-      await pc.setLocalDescription(offer)
-      if (pc.localDescription && localKeys) {
-        sendSignal({
-          type: 'offer',
-          roomId: deps.getRoomId(),
-          from: deps.getCurrentUser().id,
-          to: remoteUser.id,
-          senderUser: {
-            ...toRaw(deps.getCurrentUser()),
-            publicKeyJwk: localKeys.publicKeyJwk,
-            safetyFingerprint: localFingerprint.value
-          },
-          sdp: pc.localDescription
-        })
-      }
+      await sendOfferForSession(session, remoteUser.id, false)
     } else {
+      meta.makingOffer = false
       pc.ondatachannel = (event) => {
         setupDataChannel(session, event.channel)
       }
@@ -377,6 +423,7 @@ export function useP2PSignaling(deps: {
         color: 'error'
       })
       clearIceRestartTimer(targetUserId)
+      peerSignalingMeta.delete(targetUserId)
       deps.clearPeerTyping(targetUserId)
       session.pc.close()
       deps.peers.delete(targetUserId)
@@ -405,6 +452,7 @@ export function useP2PSignaling(deps: {
     for (const userId of iceRestartTimers.keys()) {
       clearIceRestartTimer(userId)
     }
+    peerSignalingMeta.clear()
     for (const session of deps.peers.values()) {
       session.pc.close()
     }
@@ -518,8 +566,14 @@ export function useP2PSignaling(deps: {
 
         for (const remoteUser of remotePeers) {
           const existing = deps.peers.get(remoteUser.id)
-          if (existing && (existing.pc.connectionState === 'connected' || existing.pc.connectionState === 'connecting')) {
-            continue
+          if (existing) {
+            if (existing.pc.connectionState === 'connected' || existing.pc.connectionState === 'connecting') {
+              continue
+            }
+            if (existing.pc.connectionState === 'disconnected') {
+              await sendOfferForSession(existing, remoteUser.id, true)
+              continue
+            }
           }
           await createPeerConnection(remoteUser, true)
         }
@@ -597,6 +651,7 @@ export function useP2PSignaling(deps: {
             color: 'neutral'
           })
           clearIceRestartTimer(msg.userId)
+          peerSignalingMeta.delete(msg.userId)
           deps.clearPeerTyping(msg.userId)
           session.pc.close()
           deps.peers.delete(msg.userId)
@@ -612,16 +667,28 @@ export function useP2PSignaling(deps: {
       case 'offer': {
         if (msg.to !== user.id)
           return
+
         const senderUser: User = msg.senderUser || {
           id: msg.from,
           username: 'User',
           avatarColor: 'indigo',
           avatarUrl: ''
         }
+
         const existing = deps.peers.get(msg.from)
         const session = existing && existing.pc.signalingState !== 'closed'
           ? existing
           : await createPeerConnection(senderUser, false)
+
+        const meta = getOrCreateSignalingMeta(msg.from)
+        const isPolite = user.id < msg.from
+        const offerCollision = meta.makingOffer || session.pc.signalingState !== 'stable'
+
+        meta.ignoreOffer = !isPolite && offerCollision
+        if (meta.ignoreOffer) {
+          p2pLog('WebRTC', `Ignoring colliding offer from ${senderUser.username} (impolite peer)`)
+          return
+        }
 
         if (msg.senderUser?.publicKeyJwk && localKeys && !session.aesKey) {
           session.user = { ...session.user, ...msg.senderUser }
@@ -629,9 +696,16 @@ export function useP2PSignaling(deps: {
             localKeys.keyPair.privateKey,
             msg.senderUser.publicKeyJwk
           )
+          syncConnectedPeers()
+        }
+
+        if (offerCollision && session.pc.signalingState === 'have-local-offer') {
+          await session.pc.setLocalDescription({ type: 'rollback' })
         }
 
         await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+        await flushPendingIceCandidates(msg.from, session.pc)
+
         const answer = await session.pc.createAnswer()
         await session.pc.setLocalDescription(answer)
         if (session.pc.localDescription && localKeys) {
@@ -654,8 +728,9 @@ export function useP2PSignaling(deps: {
       case 'answer': {
         if (msg.to !== user.id)
           return
+
         const session = deps.peers.get(msg.from)
-        if (session) {
+        if (session && session.pc.signalingState === 'have-local-offer') {
           if (msg.senderUser?.publicKeyJwk && localKeys && !session.aesKey) {
             session.user = { ...session.user, ...msg.senderUser }
             session.aesKey = await deriveSharedAesKey(
@@ -665,16 +740,31 @@ export function useP2PSignaling(deps: {
             syncConnectedPeers()
           }
           await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+          await flushPendingIceCandidates(msg.from, session.pc)
         }
         break
       }
 
       case 'ice-candidate': {
-        if (msg.to !== user.id)
+        if (msg.to !== user.id || !msg.candidate)
           return
+
         const session = deps.peers.get(msg.from)
-        if (session && msg.candidate) {
+        if (!session)
+          return
+
+        const meta = getOrCreateSignalingMeta(msg.from)
+        if (!session.pc.remoteDescription) {
+          meta.pendingIceCandidates.push(msg.candidate)
+          return
+        }
+
+        try {
           await session.pc.addIceCandidate(new RTCIceCandidate(msg.candidate))
+        } catch (err) {
+          if (!meta.ignoreOffer) {
+            p2pLog('WebRTC', 'Failed adding ICE candidate', err)
+          }
         }
         break
       }

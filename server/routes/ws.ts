@@ -25,10 +25,13 @@ interface RoomState {
   approvedUserIds: Set<string>
   pendingKnocks: Map<string, { peer: any, user: PeerInfo }>
   bannedIds: Set<string>
+  graceTimers: Map<string, ReturnType<typeof setTimeout>>
   cleanupTimer?: ReturnType<typeof setTimeout>
 }
 
 const ROOM_IDLE_TTL_MS = 5 * 60 * 1000
+const DISCONNECT_GRACE_MS = 8 * 1000
+
 const rooms = new Map<string, RoomState>()
 const socketRooms = new WeakMap<object, Map<string, SocketRoomMeta>>()
 
@@ -58,6 +61,16 @@ function getPeerRoomMap(peer: object): Map<string, SocketRoomMeta> {
   return map
 }
 
+function clearGraceTimer(room: RoomState, userId: string): boolean {
+  const existing = room.graceTimers.get(userId)
+  if (existing) {
+    clearTimeout(existing)
+    room.graceTimers.delete(userId)
+    return true
+  }
+  return false
+}
+
 function broadcastPendingList(room: RoomState) {
   if (!room.hostPeer)
     return
@@ -74,12 +87,17 @@ function broadcastPendingList(room: RoomState) {
 }
 
 function scheduleRoomCleanupIfEmpty(roomId: string, room: RoomState) {
-  if (room.approvedPeers.size === 0 && room.pendingKnocks.size === 0) {
+  if (room.approvedPeers.size === 0 && room.pendingKnocks.size === 0 && room.graceTimers.size === 0) {
     if (room.cleanupTimer)
       clearTimeout(room.cleanupTimer)
     room.cleanupTimer = setTimeout(() => {
       const current = rooms.get(roomId)
-      if (current && current.approvedPeers.size === 0 && current.pendingKnocks.size === 0) {
+      if (
+        current
+        && current.approvedPeers.size === 0
+        && current.pendingKnocks.size === 0
+        && current.graceTimers.size === 0
+      ) {
         rooms.delete(roomId)
         log('Room', 'Cleaned up idle room after TTL', { roomId })
       }
@@ -92,9 +110,13 @@ function detachUserFromRoom(peer: object, roomId: string, userId: string) {
   if (!room)
     return
 
+  clearGraceTimer(room, userId)
+
+  let pendingChanged = false
   const pendingEntry = room.pendingKnocks.get(userId)
   if (pendingEntry && pendingEntry.peer === peer) {
     room.pendingKnocks.delete(userId)
+    pendingChanged = true
   }
 
   const approvedEntry = room.approvedPeers.get(userId)
@@ -109,8 +131,51 @@ function detachUserFromRoom(peer: object, roomId: string, userId: string) {
     }
   }
 
-  broadcastPendingList(room)
+  if (pendingChanged) {
+    broadcastPendingList(room)
+  }
   scheduleRoomCleanupIfEmpty(roomId, room)
+}
+
+function scheduleGracefulDetach(peer: object, roomId: string, userId: string, username?: string) {
+  const room = rooms.get(roomId)
+  if (!room)
+    return
+
+  const approvedEntry = room.approvedPeers.get(userId)
+  const pendingEntry = room.pendingKnocks.get(userId)
+  const ownsSession = (approvedEntry && approvedEntry.peer === peer) || (pendingEntry && pendingEntry.peer === peer)
+
+  if (!ownsSession)
+    return
+
+  clearGraceTimer(room, userId)
+  log('WS', `Starting ${DISCONNECT_GRACE_MS}ms reconnect grace period`, {
+    roomId,
+    user: username,
+    userId
+  })
+
+  const timer = setTimeout(() => {
+    room.graceTimers.delete(userId)
+    const currentRoom = rooms.get(roomId)
+    if (!currentRoom)
+      return
+
+    const currentApproved = currentRoom.approvedPeers.get(userId)
+    const currentPending = currentRoom.pendingKnocks.get(userId)
+
+    if ((currentApproved && currentApproved.peer === peer) || (currentPending && currentPending.peer === peer)) {
+      log('WS', 'Grace period expired; detaching peer from channel', {
+        roomId,
+        user: username,
+        userId
+      })
+      detachUserFromRoom(peer, roomId, userId)
+    }
+  }, DISCONNECT_GRACE_MS)
+
+  room.graceTimers.set(userId, timer)
 }
 
 export default defineWebSocketHandler({
@@ -136,7 +201,7 @@ export default defineWebSocketHandler({
       return
     }
 
-    // 0b. Explicit single-room leave over multiplexed socket
+    // 0b. Explicit single-room leave over multiplexed socket (bypasses grace period)
     if (msg.type === 'leave-room' && msg.roomId) {
       const peerRooms = getPeerRoomMap(peer)
       const meta = peerRooms.get(msg.roomId)
@@ -170,7 +235,8 @@ export default defineWebSocketHandler({
           approvedPeers: new Map(),
           approvedUserIds: new Set([msg.user.id]),
           pendingKnocks: new Map(),
-          bannedIds: new Set()
+          bannedIds: new Set(),
+          graceTimers: new Map()
         }
         rooms.set(msg.roomId, room)
         log('Room', 'Created new moderated channel', {
@@ -195,7 +261,9 @@ export default defineWebSocketHandler({
         })
       }
 
+      const recoveredWithinGrace = clearGraceTimer(room, msg.user.id)
       const previousEntry = room.approvedPeers.get(msg.user.id)
+
       room.approvedPeers.set(msg.user.id, { peer, user: msg.user })
       getPeerRoomMap(peer).set(room.id, {
         roomId: room.id,
@@ -217,7 +285,7 @@ export default defineWebSocketHandler({
         peers: existingPeers
       })
 
-      if (!previousEntry) {
+      if (!previousEntry && !recoveredWithinGrace) {
         for (const [peerId, peerEntry] of room.approvedPeers) {
           if (peerId !== msg.user.id) {
             sendJson(peerEntry.peer, {
@@ -252,7 +320,8 @@ export default defineWebSocketHandler({
           approvedPeers: new Map(),
           approvedUserIds: new Set([msg.user.id]),
           pendingKnocks: new Map(),
-          bannedIds: new Set()
+          bannedIds: new Set(),
+          graceTimers: new Map()
         }
         rooms.set(msg.roomId, room)
         log('Room', 'Auto-initialized channel on first join', {
@@ -292,6 +361,7 @@ export default defineWebSocketHandler({
         return
       }
 
+      const recoveredWithinGrace = clearGraceTimer(room, msg.user.id)
       getPeerRoomMap(peer).set(room.id, {
         roomId: room.id,
         userId: msg.user.id,
@@ -304,6 +374,7 @@ export default defineWebSocketHandler({
         if (isHost)
           room.hostPeer = peer
 
+        const wasAlreadyPresent = room.approvedPeers.has(msg.user.id)
         room.approvedUserIds.add(msg.user.id)
         room.pendingKnocks.delete(msg.user.id)
 
@@ -316,7 +387,7 @@ export default defineWebSocketHandler({
           roomId: room.id,
           user: msg.user.username,
           isHost,
-          reconnected: isPreviouslyApproved && !isHost,
+          reconnected: (isPreviouslyApproved && !isHost) || recoveredWithinGrace,
           activePeers: room.approvedPeers.size
         })
 
@@ -330,31 +401,38 @@ export default defineWebSocketHandler({
           peers: existingPeers
         })
 
-        for (const [peerId, peerEntry] of room.approvedPeers) {
-          if (peerId !== msg.user.id) {
-            sendJson(peerEntry.peer, {
-              type: 'peer-joined',
-              roomId: room.id,
-              user: msg.user
-            })
+        if (!wasAlreadyPresent && !recoveredWithinGrace) {
+          for (const [peerId, peerEntry] of room.approvedPeers) {
+            if (peerId !== msg.user.id) {
+              sendJson(peerEntry.peer, {
+                type: 'peer-joined',
+                roomId: room.id,
+                user: msg.user
+              })
+            }
           }
         }
+
         if (isHost)
           broadcastPendingList(room)
       } else {
+        const wasAlreadyKnocking = room.pendingKnocks.has(msg.user.id)
         room.pendingKnocks.set(msg.user.id, { peer, user: msg.user })
         log('Admission', 'Peer placed in waiting lobby (knocking)', {
           roomId: room.id,
           user: msg.user.username,
           userId: msg.user.id,
-          pendingCount: room.pendingKnocks.size
+          pendingCount: room.pendingKnocks.size,
+          reboundSocket: wasAlreadyKnocking || recoveredWithinGrace
         })
         sendJson(peer, {
           type: 'waiting-approval',
           roomId: room.id,
           hostId: room.hostId
         })
-        broadcastPendingList(room)
+        if (!wasAlreadyKnocking && !recoveredWithinGrace) {
+          broadcastPendingList(room)
+        }
       }
       return
     }
@@ -377,6 +455,7 @@ export default defineWebSocketHandler({
         return
       }
 
+      clearGraceTimer(room, msg.targetUserId)
       room.pendingKnocks.delete(msg.targetUserId)
       broadcastPendingList(room)
 
@@ -429,6 +508,7 @@ export default defineWebSocketHandler({
       }
 
       if (msg.action === 'kick' && msg.targetUserId) {
+        clearGraceTimer(room, msg.targetUserId)
         const target = room.approvedPeers.get(msg.targetUserId)
         room.approvedPeers.delete(msg.targetUserId)
         room.approvedUserIds.delete(msg.targetUserId)
@@ -511,7 +591,11 @@ export default defineWebSocketHandler({
       return
 
     for (const [roomId, meta] of peerRooms.entries()) {
-      detachUserFromRoom(peer, roomId, meta.userId)
+      if (details.code === 1000 && details.reason === 'pagehide') {
+        detachUserFromRoom(peer, roomId, meta.userId)
+      } else {
+        scheduleGracefulDetach(peer, roomId, meta.userId, meta.username)
+      }
     }
     peerRooms.clear()
   }
