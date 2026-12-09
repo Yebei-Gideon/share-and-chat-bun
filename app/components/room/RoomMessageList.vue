@@ -10,6 +10,7 @@ import {
   formatBytes,
   getFileIcon
 } from '~/utils/file'
+import { evaluateMessageNotification } from '~/utils/notifications'
 
 const props = defineProps<{
   messages: ChatMessage[]
@@ -52,6 +53,42 @@ watch(
 
 function isMyMessage(msg: ChatMessage): boolean {
   return msg.senderId === props.currentUser.id
+}
+
+function isMessageAlertingMe(msg: ChatMessage): boolean {
+  if (isMyMessage(msg) || msg.isDeleted)
+    return false
+  const original = msg.replyTo?.id
+    ? props.messages.find(m => m.id === msg.replyTo!.id)
+    : undefined
+  const isReplyToMyMessage = original?.senderId === props.currentUser.id
+  const match = evaluateMessageNotification(msg, props.currentUser, { isReplyToMyMessage })
+  return match.shouldNotify && match.reason !== 'dm'
+}
+
+interface TextSegment {
+  text: string
+  mentionType: 'self' | 'all' | 'other' | null
+}
+
+function parseMentionSegments(content: string): TextSegment[] {
+  const regex = /(@[a-zA-Z0-9_-]+)/g
+  const parts = content.split(regex)
+  const myHandle = `@${props.currentUser.username}`.toLowerCase()
+
+  return parts.filter(Boolean).map((part) => {
+    if (!part.startsWith('@')) {
+      return { text: part, mentionType: null }
+    }
+    const lower = part.toLowerCase()
+    if (lower === '@all' || lower === '@everyone') {
+      return { text: part, mentionType: 'all' }
+    }
+    if (lower === myHandle) {
+      return { text: part, mentionType: 'self' }
+    }
+    return { text: part, mentionType: 'other' }
+  })
 }
 
 async function copyText(text: string, label = 'Copied to clipboard') {
@@ -353,10 +390,14 @@ onBeforeUnmount(() => {
       v-for="msg in messages"
       :id="`msg-${msg.id}`"
       :key="msg.id"
-      class="flex gap-3 py-1 group transition-colors"
+      class="flex gap-3 py-1 px-2 -mx-2 group transition-colors"
       :class="[
         isMyMessage(msg) ? 'flex-row-reverse text-right' : 'flex-row text-left',
-        highlightedMessageId === msg.id ? 'bg-primary/10' : ''
+        highlightedMessageId === msg.id
+          ? 'bg-primary/15'
+          : isMessageAlertingMe(msg)
+            ? 'bg-warning/10 border-l-2 border-warning'
+            : ''
       ]"
     >
       <UAvatar
@@ -386,7 +427,7 @@ onBeforeUnmount(() => {
           <span>{{ formatMessageTimestamp(msg.timestamp) }}</span>
         </div>
 
-        <!-- Bubble + Sibling Action Toolbar (never uses display:none so trigger anchor never resets to 0,0) -->
+        <!-- Bubble + Sibling Action Toolbar -->
         <div class="relative max-w-full">
           <!-- Action Toolbar -->
           <div
@@ -468,13 +509,34 @@ onBeforeUnmount(() => {
                 <span class="font-bold">@{{ msg.replyTo.senderName }}</span>: {{ msg.replyTo.content }}
               </button>
 
-              <!-- Message Text -->
+              <!-- Message Text with @mention Highlighting -->
               <p
                 v-if="msg.content"
                 class="whitespace-pre-wrap break-words leading-relaxed text-left"
                 :class="[msg.isDeleted ? 'italic opacity-70' : '']"
               >
-                {{ msg.content }}
+                <template v-if="!msg.isDeleted">
+                  <template
+                    v-for="(seg, sIdx) in parseMentionSegments(msg.content)"
+                    :key="sIdx"
+                  >
+                    <span
+                      v-if="seg.mentionType === 'self' || seg.mentionType === 'all'"
+                      class="px-1 py-0.5 font-mono text-xs font-bold"
+                      :class="isMyMessage(msg) ? 'bg-black/25 text-white' : 'bg-warning/20 text-warning'"
+                    >{{ seg.text }}</span>
+                    <span
+                      v-else-if="seg.mentionType === 'other'"
+                      class="font-mono text-xs font-semibold underline decoration-dotted"
+                    >{{ seg.text }}</span>
+                    <template v-else>
+                      {{ seg.text }}
+                    </template>
+                  </template>
+                </template>
+                <template v-else>
+                  {{ msg.content }}
+                </template>
               </p>
 
               <!-- Folder Attachment Card -->

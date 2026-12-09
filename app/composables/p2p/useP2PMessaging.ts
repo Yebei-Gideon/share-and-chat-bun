@@ -1,6 +1,13 @@
 // app/composables/p2p/useP2PMessaging.ts
 import type { ChatMessage, FileItem, ReplyTarget, User } from '~/types/chat'
 import {
+  evaluateMessageNotification,
+  playNotificationSound,
+  requestBrowserNotificationPermission,
+  showDesktopNotification,
+  unlockNotificationAudio
+} from '~/utils/notifications'
+import {
   deleteFileBlobFromIDB,
   getMessagesFromIDB,
   getRoomWipeCutoff,
@@ -23,6 +30,7 @@ export function useP2PMessaging(deps: {
   activeDmPeer: Ref<User | null>
 }) {
   const toast = useToast()
+  const router = useRouter()
 
   const messages = ref<ChatMessage[]>([])
   const typingUsers = ref<Record<string, string>>({})
@@ -96,21 +104,65 @@ export function useP2PMessaging(deps: {
     // Clear sender's typing indicator immediately when their message arrives
     clearPeerTyping(session.user.id)
 
-    const storedMsg = sanitizeIncomingMessage(incomingMsg, context, deps.getCurrentUser().id)
+    const currentUser = deps.getCurrentUser()
+    const storedMsg = sanitizeIncomingMessage(incomingMsg, context, currentUser.id)
     await saveMessageToIDB(storedMsg)
 
-    if (storedMsg.roomId === deps.getRoomId() && context === currentChannelContext.value) {
+    const isCurrentRoomAndChannel = storedMsg.roomId === deps.getRoomId() && context === currentChannelContext.value
+    if (isCurrentRoomAndChannel) {
       if (!messages.value.some(m => m.id === storedMsg.id)) {
         messages.value.push(storedMsg)
         sortMessagesChronologically()
       }
-    } else if (context.startsWith('dm:')) {
+    }
+
+    // Check whether this message was a reply to one of currentUser's messages
+    let isReplyToMyMessage = false
+    if (storedMsg.replyTo?.id) {
+      const localOriginal = messages.value.find(m => m.id === storedMsg.replyTo!.id)
+        ?? (await getMessagesFromIDB(storedMsg.roomId, context)).find(m => m.id === storedMsg.replyTo!.id)
+      if (localOriginal?.senderId === currentUser.id) {
+        isReplyToMyMessage = true
+      }
+    }
+
+    // Evaluate @all, @username, reply-to-me, or DM alerts
+    const match = evaluateMessageNotification(storedMsg, currentUser, { isReplyToMyMessage })
+    if (match.shouldNotify && match.reason) {
+      playNotificationSound(match.reason)
+
+      const previewBody = storedMsg.content
+        || (storedMsg.files?.length ? `Sent ${storedMsg.files.length} file(s)` : 'New message')
+
+      const iconMap = {
+        'mention-all': 'i-heroicons-megaphone',
+        'mention-user': 'i-heroicons-at-symbol',
+        'reply': 'i-heroicons-arrow-uturn-left',
+        'dm': 'i-heroicons-lock-closed'
+      } as const
+
       toast.add({
-        title: `Direct message from ${session.user.username}`,
-        description: storedMsg.content.slice(0, 60),
-        icon: 'i-heroicons-lock-closed',
-        color: 'secondary'
+        title: match.label,
+        description: previewBody.slice(0, 90),
+        icon: iconMap[match.reason],
+        color: match.reason === 'mention-all' ? 'warning' : 'primary',
+        actions: !isCurrentRoomAndChannel
+          ? [
+              {
+                label: 'Open',
+                color: 'neutral',
+                variant: 'outline',
+                onClick: () => {
+                  router.push(`/room/${storedMsg.roomId}`)
+                }
+              }
+            ]
+          : undefined
       })
+
+      if (typeof document !== 'undefined' && (document.hidden || !isCurrentRoomAndChannel)) {
+        showDesktopNotification(match.label, previewBody, `msg-${storedMsg.id}`)
+      }
     }
   }
 
@@ -159,6 +211,9 @@ export function useP2PMessaging(deps: {
     type: 'text' | 'file' | 'folder' = 'text',
     replyTo?: ReplyTarget | null
   ) {
+    unlockNotificationAudio()
+    void requestBrowserNotificationPermission()
+
     const activeRoom = deps.getRoomId()
     const user = toRaw(deps.getCurrentUser())
     const targetPeerId = deps.activeDmPeer.value?.id
