@@ -22,6 +22,7 @@ export function useP2PSignaling(deps: {
   options?: UseP2POptions
   activeDmPeer: Ref<User | null>
   reloadChannelMessages: () => Promise<void>
+  clearPeerTyping: (userId: string) => void
   clearTypingState: () => void
   clearTransfers: () => void
   onHistorySync: (session: PeerSession, roomId: string, messages: any[]) => Promise<void>
@@ -166,6 +167,7 @@ export function useP2PSignaling(deps: {
 
     dc.onclose = () => {
       session.connected = false
+      deps.clearPeerTyping(session.user.id)
       syncConnectedPeers()
     }
 
@@ -210,6 +212,7 @@ export function useP2PSignaling(deps: {
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        deps.clearPeerTyping(remoteUser.id)
         deps.peers.delete(remoteUser.id)
         if (deps.activeDmPeer.value?.id === remoteUser.id) {
           deps.activeDmPeer.value = null
@@ -295,6 +298,7 @@ export function useP2PSignaling(deps: {
         icon: 'i-heroicons-no-symbol',
         color: 'error'
       })
+      deps.clearPeerTyping(targetUserId)
       session.pc.close()
       deps.peers.delete(targetUserId)
       syncConnectedPeers()
@@ -548,6 +552,7 @@ export function useP2PSignaling(deps: {
               icon: 'i-heroicons-user-minus',
               color: 'neutral'
             })
+            deps.clearPeerTyping(msg.userId)
             session.pc.close()
             deps.peers.delete(msg.userId)
             if (deps.activeDmPeer.value?.id === msg.userId) {

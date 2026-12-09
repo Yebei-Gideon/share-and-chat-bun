@@ -1,5 +1,6 @@
 <!-- app/pages/room/[id].vue -->
 <script setup lang="ts">
+import type { ContextMenuItem } from '@nuxt/ui'
 import { useClipboard, useMagicKeys, whenever } from '@vueuse/core'
 import type { ChatMessage, ReplyTarget, User } from '~/types/chat'
 import { getOrCreateUserProfile } from '~/utils/storage'
@@ -40,6 +41,7 @@ const messages = computed(() => p2p?.messages?.value ?? [])
 const connectedPeers = computed(() => p2p?.connectedPeers?.value ?? [])
 const pendingKnocks = computed(() => p2p?.pendingKnocks?.value ?? [])
 const typingUsernames = computed(() => p2p?.typingUsernames?.value ?? [])
+const typingUserIds = computed(() => p2p?.typingUserIds?.value ?? [])
 const activeTransfers = computed(() => p2p?.activeTransfers?.value ?? {})
 const admissionState = computed(() => p2p?.admissionState?.value ?? 'connecting')
 const denialReason = computed(() => p2p?.denialReason?.value ?? '')
@@ -64,8 +66,7 @@ watch(requestedDmPeerId, async (targetId) => {
   if (targetId === '__ROOM__') {
     await p2p.selectDmPeer(null)
   } else {
-    const found = connectedPeers.value.find(p => p.id === targetId) || null
-    await p2p.selectDmPeer(found)
+    await p2p.selectDmPeerById(targetId)
   }
   requestedDmPeerId.value = null
 })
@@ -152,6 +153,47 @@ async function handleSendText(content: string) {
 async function handleSendFiles(payload: { files: File[], caption: string, isFolder: boolean }) {
   await p2p.sendFilesAndMessage(payload.files, payload.caption, payload.isFolder, replyingTo.value)
   replyingTo.value = null
+}
+
+function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
+  const groups: ContextMenuItem[][] = [
+    [
+      {
+        label: activeDmPeer.value?.id === peer.id ? 'Return to Room Chat' : `Direct Message @${peer.username}`,
+        icon: 'i-heroicons-lock-closed',
+        onSelect: () => p2p.selectDmPeer(activeDmPeer.value?.id === peer.id ? null : peer)
+      },
+      {
+        label: 'Copy Key Fingerprint',
+        icon: 'i-heroicons-finger-print',
+        disabled: !peer.safetyFingerprint,
+        onSelect: async () => {
+          if (!peer.safetyFingerprint)
+            return
+          await copy(peer.safetyFingerprint)
+          toast.add({
+            title: 'Key fingerprint copied',
+            description: peer.safetyFingerprint,
+            icon: 'i-heroicons-clipboard-document-check',
+            color: 'success'
+          })
+        }
+      }
+    ]
+  ]
+
+  if (isHost.value) {
+    groups.push([
+      {
+        label: `Remove ${peer.username}`,
+        icon: 'i-heroicons-no-symbol',
+        color: 'error',
+        onSelect: () => p2p.kickPeer(peer.id)
+      }
+    ])
+  }
+
+  return groups
 }
 </script>
 
@@ -390,7 +432,10 @@ async function handleSendFiles(payload: { files: File[], caption: string, isFold
               :room-slug="roomSlug"
               :peers="connectedPeers"
               :active-dm-peer="activeDmPeer"
+              :is-host="isHost"
+              :typing-usernames="typingUsernames"
               @select="p2p.selectDmPeer"
+              @kick-peer="p2p.kickPeer"
             />
 
             <RoomTransferHud :transfers="activeTransfers" />
@@ -400,8 +445,10 @@ async function handleSendFiles(payload: { files: File[], caption: string, isFold
               :current-user="currentUser"
               :room-slug="roomSlug"
               :active-dm-peer="activeDmPeer"
+              :typing-usernames="typingUsernames"
               @reply="replyingTo = $event"
               @delete="p2p.deleteMessage"
+              @dm-user="p2p.selectDmPeerById"
             />
 
             <RoomComposer
@@ -488,34 +535,47 @@ async function handleSendFiles(payload: { files: File[], caption: string, isFold
                 v-else
                 class="space-y-1.5"
               >
-                <button
+                <UContextMenu
                   v-for="peer in connectedPeers"
                   :key="peer.id"
-                  type="button"
-                  class="w-full p-2.5 border text-left transition-colors flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-primary"
-                  :class="activeDmPeer?.id === peer.id ? 'border-secondary bg-secondary/10' : 'border-default bg-default hover:border-primary'"
-                  @click="p2p.selectDmPeer(activeDmPeer?.id === peer.id ? null : peer)"
+                  :items="getSidebarPeerMenuItems(peer)"
+                  :ui="{ content: 'rounded-none' }"
                 >
-                  <div class="flex items-center gap-2 min-w-0">
-                    <UAvatar
-                      :src="peer.avatarUrl"
-                      :alt="peer.username"
-                      size="xs"
-                      class="rounded-none"
-                    />
-                    <span class="text-xs font-bold text-highlighted truncate">
-                      {{ peer.username }}
-                    </span>
-                  </div>
-                  <UBadge
-                    :color="activeDmPeer?.id === peer.id ? 'secondary' : 'neutral'"
-                    variant="subtle"
-                    size="xs"
-                    class="rounded-none font-mono"
+                  <button
+                    type="button"
+                    class="w-full p-2.5 border text-left transition-colors flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-primary"
+                    :class="activeDmPeer?.id === peer.id ? 'border-secondary bg-secondary/10' : 'border-default bg-default hover:border-primary'"
+                    @click="p2p.selectDmPeer(activeDmPeer?.id === peer.id ? null : peer)"
                   >
-                    {{ activeDmPeer?.id === peer.id ? 'ACTIVE' : 'DM' }}
-                  </UBadge>
-                </button>
+                    <div class="flex items-center gap-2 min-w-0">
+                      <UAvatar
+                        :src="peer.avatarUrl"
+                        :alt="peer.username"
+                        size="xs"
+                        class="rounded-none"
+                      />
+                      <div class="min-w-0">
+                        <span class="text-xs font-bold text-highlighted truncate block">
+                          {{ peer.username }}
+                        </span>
+                        <span
+                          v-if="typingUserIds.includes(peer.id)"
+                          class="text-[10px] font-mono text-primary block"
+                        >
+                          typing...
+                        </span>
+                      </div>
+                    </div>
+                    <UBadge
+                      :color="activeDmPeer?.id === peer.id ? 'secondary' : 'neutral'"
+                      variant="subtle"
+                      size="xs"
+                      class="rounded-none font-mono flex-shrink-0"
+                    >
+                      {{ activeDmPeer?.id === peer.id ? 'ACTIVE' : 'DM' }}
+                    </UBadge>
+                  </button>
+                </UContextMenu>
               </div>
             </div>
           </aside>

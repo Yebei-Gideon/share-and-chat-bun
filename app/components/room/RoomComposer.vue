@@ -27,6 +27,7 @@ const isFolderUpload = ref(false)
 const isSending = ref(false)
 
 let typingTimer: ReturnType<typeof setTimeout> | null = null
+let lastTypingSentAt = 0
 const isTypingActive = ref(false)
 
 const { isOverDropZone } = useDropZone(dropZoneRef, {
@@ -42,15 +43,34 @@ const typingIndicatorText = computed(() => {
   if (props.typingUsernames.length === 0)
     return ''
   if (props.typingUsernames.length === 1)
-    return `${props.typingUsernames[0]} is typing...`
+    return `${props.typingUsernames[0]} is typing`
   if (props.typingUsernames.length === 2)
-    return `${props.typingUsernames[0]} and ${props.typingUsernames[1]} are typing...`
-  return 'Multiple people are typing...'
+    return `${props.typingUsernames[0]} and ${props.typingUsernames[1]} are typing`
+  return `${props.typingUsernames.length} people are typing`
 })
 
+function stopTyping() {
+  if (typingTimer) {
+    clearTimeout(typingTimer)
+    typingTimer = null
+  }
+  if (isTypingActive.value) {
+    isTypingActive.value = false
+    lastTypingSentAt = 0
+    emit('typing', false)
+  }
+}
+
 function handleComposerInput() {
-  if (!isTypingActive.value) {
+  if (!textInput.value.trim()) {
+    stopTyping()
+    return
+  }
+
+  const now = Date.now()
+  if (!isTypingActive.value || now - lastTypingSentAt > 1500) {
     isTypingActive.value = true
+    lastTypingSentAt = now
     emit('typing', true)
   }
 
@@ -58,9 +78,8 @@ function handleComposerInput() {
     clearTimeout(typingTimer)
 
   typingTimer = setTimeout(() => {
-    isTypingActive.value = false
-    emit('typing', false)
-  }, 2000)
+    stopTyping()
+  }, 2200)
 }
 
 function handleFileChange(event: Event) {
@@ -96,10 +115,7 @@ async function handleComposerSubmit() {
   if (!hasFiles && !caption)
     return
 
-  if (typingTimer)
-    clearTimeout(typingTimer)
-  isTypingActive.value = false
-  emit('typing', false)
+  stopTyping()
 
   isSending.value = true
   try {
@@ -118,8 +134,7 @@ async function handleComposerSubmit() {
 }
 
 onBeforeUnmount(() => {
-  if (typingTimer)
-    clearTimeout(typingTimer)
+  stopTyping()
 })
 </script>
 
@@ -138,14 +153,21 @@ onBeforeUnmount(() => {
       </span>
     </div>
 
-    <!-- Typing Indicator -->
+    <!-- Animated Typing Indicator -->
     <div
       v-if="typingUsernames.length > 0"
       aria-live="polite"
-      class="px-4 sm:px-6 py-1.5 text-xs font-mono text-muted flex items-center gap-2 bg-default border-t border-default"
+      class="px-4 sm:px-6 py-1.5 text-xs font-mono text-primary flex items-center gap-2 bg-elevated/40 border-t border-default"
     >
-      <span class="w-1.5 h-1.5 bg-primary inline-block animate-pulse" />
-      <span>{{ typingIndicatorText }}</span>
+      <span
+        class="inline-flex items-center gap-1"
+        aria-hidden="true"
+      >
+        <span class="w-1.5 h-1.5 bg-primary animate-bounce [animation-delay:-0.3s]" />
+        <span class="w-1.5 h-1.5 bg-primary animate-bounce [animation-delay:-0.15s]" />
+        <span class="w-1.5 h-1.5 bg-primary animate-bounce" />
+      </span>
+      <span>{{ typingIndicatorText }}...</span>
     </div>
 
     <!-- Composer Area -->
@@ -282,6 +304,7 @@ onBeforeUnmount(() => {
           class="flex-1 bg-transparent border-none focus:outline-none focus:ring-0 px-2 py-2 text-highlighted placeholder:text-muted text-sm"
           autocomplete="off"
           @input="handleComposerInput"
+          @blur="stopTyping"
         >
 
         <UButton

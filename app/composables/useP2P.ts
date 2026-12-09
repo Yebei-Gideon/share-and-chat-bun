@@ -37,6 +37,7 @@ export function useP2P(
     options,
     activeDmPeer,
     reloadChannelMessages: messaging.reloadChannelMessages,
+    clearPeerTyping: messaging.clearPeerTyping,
     clearTypingState: messaging.clearTypingState,
     clearTransfers: transfer.clearTransfers,
     onHistorySync: messaging.handleHistorySync,
@@ -48,6 +49,15 @@ export function useP2P(
     onFileEnd: transfer.handleFileEnd
   })
 
+  async function selectDmPeerById(userId: string | null) {
+    if (!userId) {
+      await messaging.selectDmPeer(null)
+      return
+    }
+    const target = signaling.connectedPeers.value.find(p => p.id === userId) || null
+    await messaging.selectDmPeer(target)
+  }
+
   watch(() => toValue(roomId), () => signaling.connectRoom())
   onMounted(() => signaling.connectRoom())
   onBeforeUnmount(() => signaling.dispose())
@@ -57,6 +67,7 @@ export function useP2P(
     connectedPeers: signaling.connectedPeers,
     pendingKnocks: signaling.pendingKnocks,
     typingUsernames: messaging.typingUsernames,
+    typingUserIds: messaging.typingUserIds,
     activeTransfers: transfer.activeTransfers,
     admissionState: signaling.admissionState,
     denialReason: signaling.denialReason,
@@ -67,6 +78,7 @@ export function useP2P(
     activeDmPeer,
     localFingerprint: signaling.localFingerprint,
     selectDmPeer: messaging.selectDmPeer,
+    selectDmPeerById,
     sendTextMessage: messaging.sendTextMessage,
     sendFilesAndMessage: transfer.sendFilesAndMessage,
     sendTyping: messaging.sendTyping,

@@ -31,6 +31,7 @@ export function useP2PMessaging(deps: {
     deps.activeDmPeer.value ? `dm:${deps.activeDmPeer.value.id}` : 'room'
   )
   const typingUsernames = computed(() => Object.values(typingUsers.value))
+  const typingUserIds = computed(() => Object.keys(typingUsers.value))
 
   function sortMessagesChronologically() {
     messages.value.sort(
@@ -45,7 +46,7 @@ export function useP2PMessaging(deps: {
 
   async function selectDmPeer(peer: User | null) {
     deps.activeDmPeer.value = peer
-    typingUsers.value = {}
+    clearTypingState()
     await reloadChannelMessages()
   }
 
@@ -86,6 +87,9 @@ export function useP2PMessaging(deps: {
       ? `dm:${session.user.id}`
       : 'room'
 
+    // Clear sender's typing indicator immediately when their message arrives
+    clearPeerTyping(session.user.id)
+
     const storedMsg = sanitizeIncomingMessage(incomingMsg, context, deps.getCurrentUser().id)
     await saveMessageToIDB(storedMsg)
 
@@ -104,8 +108,12 @@ export function useP2PMessaging(deps: {
     }
   }
 
-  function handleIncomingTyping(session: PeerSession, roomId: string, context: string, isTyping: boolean) {
-    if (roomId !== deps.getRoomId() || context !== currentChannelContext.value)
+  function handleIncomingTyping(session: PeerSession, roomId: string, rawContext: string, isTyping: boolean) {
+    const normalizedContext = rawContext.startsWith('dm:')
+      ? `dm:${session.user.id}`
+      : 'room'
+
+    if (roomId !== deps.getRoomId() || normalizedContext !== currentChannelContext.value)
       return
 
     if (isTyping) {
@@ -116,15 +124,11 @@ export function useP2PMessaging(deps: {
       typingTimeouts.set(
         session.user.id,
         setTimeout(() => {
-          const copy = { ...typingUsers.value }
-          delete copy[session.user.id]
-          typingUsers.value = copy
+          clearPeerTyping(session.user.id)
         }, 3000)
       )
     } else {
-      const copy = { ...typingUsers.value }
-      delete copy[session.user.id]
-      typingUsers.value = copy
+      clearPeerTyping(session.user.id)
     }
   }
 
@@ -212,6 +216,19 @@ export function useP2PMessaging(deps: {
     )
   }
 
+  function clearPeerTyping(userId: string) {
+    const timer = typingTimeouts.get(userId)
+    if (timer) {
+      clearTimeout(timer)
+      typingTimeouts.delete(userId)
+    }
+    if (userId in typingUsers.value) {
+      const copy = { ...typingUsers.value }
+      delete copy[userId]
+      typingUsers.value = copy
+    }
+  }
+
   function clearTypingState() {
     for (const timer of typingTimeouts.values()) {
       clearTimeout(timer)
@@ -223,6 +240,7 @@ export function useP2PMessaging(deps: {
   return {
     messages,
     typingUsernames,
+    typingUserIds,
     reloadChannelMessages,
     selectDmPeer,
     handleHistorySync,
@@ -232,6 +250,7 @@ export function useP2PMessaging(deps: {
     sendTextMessage,
     sendTyping,
     deleteMessage,
+    clearPeerTyping,
     clearTypingState
   }
 }
