@@ -1,5 +1,6 @@
 // app/utils/storage.ts
 import type { ChatMessage, SavedRoom, StoredFileRecord, User } from '~/types/chat'
+import { generateLocalRandomUsername } from '~/utils/identity'
 
 const PROFILE_KEY = 'p2p_e2ee_profile'
 const ROOMS_KEY = 'p2p_saved_rooms'
@@ -9,8 +10,6 @@ const MESSAGES_STORE = 'messages'
 const FILES_STORE = 'files'
 
 const COLORS = ['indigo', 'cyan', 'violet', 'emerald', 'amber', 'rose', 'blue', 'teal']
-const ADJECTIVES = ['Quantum', 'Cosmic', 'Neon', 'Cyber', 'Stellar', 'Lunar', 'Solar', 'Hyper']
-const NOUNS = ['Falcon', 'Phantom', 'Nomad', 'Pulse', 'Spark', 'Vector', 'Orbit', 'Prism']
 
 export function getOrCreateUserProfile(): User {
   if (import.meta.server) {
@@ -27,7 +26,7 @@ export function getOrCreateUserProfile(): User {
   }
 
   const color = COLORS[Math.floor(Math.random() * COLORS.length)] ?? 'indigo'
-  const name = `${ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)]}${NOUNS[Math.floor(Math.random() * NOUNS.length)]}${Math.floor(10 + Math.random() * 89)}`
+  const name = generateLocalRandomUsername()
   const user: User = {
     id: crypto.randomUUID(),
     username: name,
@@ -41,12 +40,18 @@ export function getOrCreateUserProfile(): User {
 
 export function updateUserProfile(updates: Partial<User>): User {
   const current = getOrCreateUserProfile()
+  const nextUsername = updates.username?.trim() || current.username
+  const nextAvatarUrl = updates.avatarUrl !== undefined
+    ? updates.avatarUrl
+    : (updates.username
+        ? `https://api.dicebear.com/9.x/thumbs/svg?seed=${encodeURIComponent(nextUsername)}`
+        : current.avatarUrl)
+
   const updated: User = {
     ...current,
     ...updates,
-    avatarUrl: updates.username
-      ? `https://api.dicebear.com/9.x/thumbs/svg?seed=${encodeURIComponent(updates.username)}`
-      : current.avatarUrl
+    username: nextUsername,
+    avatarUrl: nextAvatarUrl
   }
   localStorage.setItem(PROFILE_KEY, JSON.stringify(updated))
   return updated
@@ -137,6 +142,34 @@ export async function getMessagesFromIDB(roomId: string, channelContext: string)
   })
 }
 
+export async function getAllStoredMessages(): Promise<ChatMessage[]> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MESSAGES_STORE, 'readonly')
+    const req = tx.objectStore(MESSAGES_STORE).getAll()
+    req.onsuccess = () => {
+      const list = (req.result as ChatMessage[]) || []
+      list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      resolve(list)
+    }
+    req.onerror = () => reject(req.error)
+  })
+}
+
+export async function getAllStoredFiles(): Promise<StoredFileRecord[]> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(FILES_STORE, 'readonly')
+    const req = tx.objectStore(FILES_STORE).getAll()
+    req.onsuccess = () => {
+      const list = (req.result as StoredFileRecord[]) || []
+      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      resolve(list)
+    }
+    req.onerror = () => reject(req.error)
+  })
+}
+
 export async function markMessageDeletedInIDB(messageId: string): Promise<void> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
@@ -157,6 +190,76 @@ export async function markMessageDeletedInIDB(messageId: string): Promise<void> 
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)
   })
+}
+
+export async function deleteSingleMessageFromIDB(messageId: string): Promise<void> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MESSAGES_STORE, 'readwrite')
+    tx.objectStore(MESSAGES_STORE).delete(messageId)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
+export async function deleteMessagesByRoom(roomId: string): Promise<void> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MESSAGES_STORE, 'readwrite')
+    const store = tx.objectStore(MESSAGES_STORE)
+    const index = store.index('roomId')
+    const req = index.getAllKeys(IDBKeyRange.only(roomId))
+
+    req.onsuccess = () => {
+      for (const key of req.result) {
+        store.delete(key)
+      }
+    }
+
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
+export async function deleteFilesByRoom(roomId: string): Promise<void> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(FILES_STORE, 'readwrite')
+    const store = tx.objectStore(FILES_STORE)
+    const index = store.index('roomId')
+    const req = index.getAllKeys(IDBKeyRange.only(roomId))
+
+    req.onsuccess = () => {
+      for (const key of req.result) {
+        store.delete(key)
+      }
+    }
+
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
+export async function pruneOrphanedFiles(): Promise<number> {
+  const [messages, files] = await Promise.all([
+    getAllStoredMessages(),
+    getAllStoredFiles()
+  ])
+
+  const referencedFileIds = new Set<string>()
+  for (const msg of messages) {
+    if (!msg.isDeleted && msg.files) {
+      for (const f of msg.files) {
+        referencedFileIds.add(f.id)
+      }
+    }
+  }
+
+  const orphans = files.filter(f => !referencedFileIds.has(f.id))
+  for (const orphan of orphans) {
+    await deleteFileBlobFromIDB(orphan.id)
+  }
+  return orphans.length
 }
 
 export async function saveFileBlobToIDB(record: StoredFileRecord): Promise<void> {

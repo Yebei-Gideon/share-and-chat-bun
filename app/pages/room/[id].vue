@@ -20,9 +20,24 @@ const currentUser = useState<User>('p2p_user', () => ({
   avatarUrl: ''
 }))
 
+function handleStorageProfileSync(event: StorageEvent) {
+  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
+    try {
+      currentUser.value = JSON.parse(event.newValue) as User
+    } catch {
+      // Ignore malformed storage payload
+    }
+  }
+}
+
 onMounted(() => {
-  if (!currentUser.value.id) {
-    currentUser.value = getOrCreateUserProfile()
+  currentUser.value = getOrCreateUserProfile()
+  window.addEventListener('storage', handleStorageProfileSync)
+})
+
+onBeforeUnmount(() => {
+  if (import.meta.client) {
+    window.removeEventListener('storage', handleStorageProfileSync)
   }
 })
 
@@ -59,6 +74,19 @@ watchEffect(() => {
   activeRoomPeers.value = connectedPeers.value
   activeRoomMessages.value = messages.value
 })
+
+watch(
+  () => `${currentUser.value.username}|${currentUser.value.avatarUrl}|${currentUser.value.avatarColor}`,
+  () => {
+    for (const msg of messages.value) {
+      if (msg.senderId === currentUser.value.id) {
+        msg.senderName = currentUser.value.username
+        msg.avatarUrl = currentUser.value.avatarUrl
+        msg.avatarColor = currentUser.value.avatarColor
+      }
+    }
+  }
+)
 
 watch(requestedDmPeerId, async (targetId) => {
   if (!targetId)
@@ -315,6 +343,25 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
             >
               {{ pendingKnocks.length }}
             </UBadge>
+          </UButton>
+
+          <UButton
+            to="/profile"
+            color="neutral"
+            variant="outline"
+            size="xs"
+            class="rounded-none font-mono"
+            aria-label="Open profile and storage settings"
+          >
+            <template #leading>
+              <UAvatar
+                :src="currentUser.avatarUrl"
+                :alt="currentUser.username"
+                size="3xs"
+                class="rounded-none"
+              />
+            </template>
+            <span class="hidden md:inline">{{ currentUser.username }}</span>
           </UButton>
 
           <UButton

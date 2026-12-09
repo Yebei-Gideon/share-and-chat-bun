@@ -3,7 +3,13 @@
 import { useClipboard, useMagicKeys, useTimeAgo, whenever } from '@vueuse/core'
 import type { SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
-import { getOrCreateUserProfile, getSavedRooms, upsertSavedRoom } from '~/utils/storage'
+import { AVATAR_PROVIDERS, fetchRandomUsername } from '~/utils/identity'
+import {
+  getOrCreateUserProfile,
+  getSavedRooms,
+  updateUserProfile,
+  upsertSavedRoom
+} from '~/utils/storage'
 
 definePageMeta({
   layout: 'default'
@@ -26,6 +32,7 @@ const createState = reactive({
 })
 
 const joinInputContainerRef = ref<HTMLElement | null>(null)
+const isShufflingIdentity = ref(false)
 
 const { copy, copied } = useClipboard()
 const copiedRoomId = ref<string | null>(null)
@@ -64,6 +71,24 @@ const storagePercent = computed(() => {
     return 0
   return Math.min(100, Math.round((vaultStats.value.usedBytes / vaultStats.value.quotaBytes) * 100))
 })
+
+async function handleQuickShuffleIdentity() {
+  isShufflingIdentity.value = true
+  try {
+    const { username, source } = await fetchRandomUsername()
+    const provider = AVATAR_PROVIDERS[Math.floor(Math.random() * AVATAR_PROVIDERS.length)] ?? AVATAR_PROVIDERS[0]!
+    const avatarUrl = provider.buildUrl(username, currentUser.value.avatarColor)
+    currentUser.value = updateUserProfile({ username, avatarUrl })
+    toast.add({
+      title: `Identity updated: ${username}`,
+      description: `${provider.label} • ${source}`,
+      icon: 'i-heroicons-sparkles',
+      color: 'primary'
+    })
+  } finally {
+    isShufflingIdentity.value = false
+  }
+}
 
 function handleJoinRoom() {
   const clean = sanitizedJoinPreview.value
@@ -157,6 +182,17 @@ function formatJoinedAgo(timestamp: number) {
             Join #general
           </UButton>
 
+          <UButton
+            to="/profile"
+            icon="i-heroicons-user-circle"
+            color="neutral"
+            variant="outline"
+            size="lg"
+            class="rounded-none font-mono"
+          >
+            Customize Profile
+          </UButton>
+
           <div class="hidden sm:flex items-center gap-2 px-3 py-2 border border-default bg-elevated/60 text-xs text-muted font-mono">
             <span>Quick Join:</span>
             <UKbd class="rounded-none">
@@ -179,20 +215,48 @@ function formatJoinedAgo(timestamp: number) {
             </span>
           </div>
 
-          <div class="p-4 border border-default bg-default flex items-center gap-3">
-            <UAvatar
-              :src="currentUser.avatarUrl"
-              :alt="currentUser.username"
-              size="md"
-              class="rounded-none ring-1 ring-default"
-            />
-            <div class="min-w-0 flex-1">
-              <p class="text-xs font-mono text-muted uppercase">
-                Display Name
-              </p>
-              <p class="text-sm font-bold text-highlighted truncate">
-                {{ currentUser.username }}
-              </p>
+          <div class="p-4 border border-default bg-default space-y-3">
+            <div class="flex items-center gap-3">
+              <UAvatar
+                :src="currentUser.avatarUrl"
+                :alt="currentUser.username"
+                size="md"
+                class="rounded-none ring-1 ring-default"
+              />
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-mono text-muted uppercase">
+                  Display Name
+                </p>
+                <p class="text-sm font-bold text-highlighted truncate">
+                  {{ currentUser.username }}
+                </p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1.5 pt-2 border-t border-default">
+              <UButton
+                to="/profile"
+                icon="i-heroicons-pencil-square"
+                color="primary"
+                variant="soft"
+                size="xs"
+                block
+                class="rounded-none font-mono"
+              >
+                Edit Profile
+              </UButton>
+              <UButton
+                icon="i-heroicons-sparkles"
+                color="secondary"
+                variant="outline"
+                size="xs"
+                block
+                class="rounded-none font-mono"
+                :loading="isShufflingIdentity"
+                @click="handleQuickShuffleIdentity"
+              >
+                Shuffle
+              </UButton>
             </div>
           </div>
         </div>
@@ -211,7 +275,12 @@ function formatJoinedAgo(timestamp: number) {
           />
           <div class="flex items-center justify-between text-[11px] font-mono text-muted">
             <span>SAVED ROOMS: {{ savedRooms.length }}</span>
-            <span>AES-256-GCM</span>
+            <NuxtLink
+              to="/profile#storage-heading"
+              class="text-primary hover:underline font-semibold"
+            >
+              MANAGE VAULT →
+            </NuxtLink>
           </div>
         </div>
       </div>

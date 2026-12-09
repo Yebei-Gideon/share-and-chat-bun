@@ -4,32 +4,23 @@ import type { RadioGroupItem } from '@nuxt/ui'
 import type { SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
 import {
-  clearAllVaultData,
   getOrCreateUserProfile,
   getSavedRooms,
   getStorageUsage,
-  updateUserProfile,
   upsertSavedRoom
 } from '~/utils/storage'
 
 const router = useRouter()
-const toast = useToast()
 
 const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
 const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms())
 const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
 
 const isCreateModalOpen = ref(false)
-const isVaultModalOpen = ref(false)
-const isProfileModalOpen = ref(false)
 
 const createRoomState = reactive({
   name: '',
   accessMode: 'approval' as 'approval' | 'open'
-})
-
-const profileState = reactive({
-  username: ''
 })
 
 const accessModeOptions: RadioGroupItem[] = [
@@ -49,10 +40,29 @@ async function refreshVaultStats() {
   vaultStats.value = await getStorageUsage()
 }
 
+function handleStorageSync(event: StorageEvent) {
+  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
+    try {
+      currentUser.value = JSON.parse(event.newValue) as User
+    } catch {
+      // Ignore malformed payload
+    }
+  } else if (event.key === 'p2p_saved_rooms') {
+    savedRooms.value = getSavedRooms()
+  }
+}
+
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
   await refreshVaultStats()
+  window.addEventListener('storage', handleStorageSync)
+})
+
+onBeforeUnmount(() => {
+  if (import.meta.client) {
+    window.removeEventListener('storage', handleStorageSync)
+  }
 })
 
 function sanitizeSlug(raw: string): string {
@@ -79,42 +89,6 @@ function handleCreateChannel() {
   isCreateModalOpen.value = false
   createRoomState.name = ''
   router.push(`/room/${slug}?host=1&mode=${createRoomState.accessMode}`)
-}
-
-async function openVaultModal() {
-  await refreshVaultStats()
-  isVaultModalOpen.value = true
-}
-
-async function handleClearVault() {
-  await clearAllVaultData()
-  await refreshVaultStats()
-  toast.add({
-    title: 'Local storage cleared',
-    description: 'All cached messages and files have been removed.',
-    icon: 'i-heroicons-trash',
-    color: 'success'
-  })
-}
-
-function openProfileModal() {
-  profileState.username = currentUser.value.username
-  isProfileModalOpen.value = true
-}
-
-function handleSaveProfile() {
-  const cleanName = profileState.username.trim()
-  if (!cleanName)
-    return
-
-  currentUser.value = updateUserProfile({ username: cleanName })
-  isProfileModalOpen.value = false
-  toast.add({
-    title: 'Display name updated',
-    description: `You are now shown as ${currentUser.value.username}`,
-    icon: 'i-heroicons-check-circle',
-    color: 'success'
-  })
 }
 </script>
 
@@ -166,13 +140,13 @@ function handleSaveProfile() {
           </UButton>
 
           <UButton
+            to="/profile#storage-heading"
             icon="i-heroicons-circle-stack"
             color="neutral"
             variant="outline"
             size="sm"
             class="rounded-none"
             aria-label="Manage browser storage"
-            @click="openVaultModal"
           >
             <span class="hidden lg:inline font-mono text-xs">
               {{ formatBytes(vaultStats.usedBytes) }}
@@ -180,12 +154,12 @@ function handleSaveProfile() {
           </UButton>
 
           <UButton
+            to="/profile"
             color="neutral"
             variant="outline"
             size="sm"
             class="rounded-none"
-            aria-label="Edit display name"
-            @click="openProfileModal"
+            aria-label="Customize profile and avatar"
           >
             <template #leading>
               <UAvatar
@@ -279,94 +253,6 @@ function handleSaveProfile() {
               :disabled="!createRoomState.name.trim()"
             >
               Create Room
-            </UButton>
-          </div>
-        </UForm>
-      </template>
-    </UModal>
-
-    <!-- Browser Storage Modal -->
-    <UModal
-      v-model:open="isVaultModalOpen"
-      title="Browser Storage"
-      description="All files and messages are saved locally in this browser."
-      :ui="{ content: 'rounded-none' }"
-    >
-      <template #body>
-        <div class="space-y-4">
-          <div class="p-4 rounded-none border border-default bg-elevated">
-            <div class="flex items-center justify-between text-xs mb-1.5">
-              <span class="text-muted uppercase tracking-wider font-mono">Storage Used</span>
-              <span class="font-bold font-mono text-highlighted">{{ formatBytes(vaultStats.usedBytes) }}</span>
-            </div>
-            <p class="text-[11px] text-muted font-mono">
-              Browser quota: {{ formatBytes(vaultStats.quotaBytes) }}
-            </p>
-          </div>
-
-          <div class="flex justify-between items-center">
-            <UButton
-              color="error"
-              variant="soft"
-              icon="i-heroicons-trash"
-              class="rounded-none"
-              @click="handleClearVault"
-            >
-              Clear Local Data
-            </UButton>
-            <UButton
-              color="neutral"
-              variant="ghost"
-              class="rounded-none"
-              @click="isVaultModalOpen = false"
-            >
-              Close
-            </UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Edit Profile Modal -->
-    <UModal
-      v-model:open="isProfileModalOpen"
-      title="Display Name"
-      description="Saved locally in this browser."
-      :ui="{ content: 'rounded-none' }"
-    >
-      <template #body>
-        <UForm
-          :state="profileState"
-          class="space-y-4"
-          @submit="handleSaveProfile"
-        >
-          <UFormField
-            label="Display Name"
-            name="username"
-            required
-          >
-            <UInput
-              v-model="profileState.username"
-              icon="i-heroicons-user"
-              class="w-full"
-              :ui="{ base: 'rounded-none' }"
-            />
-          </UFormField>
-          <div class="flex justify-end gap-2">
-            <UButton
-              color="neutral"
-              variant="ghost"
-              class="rounded-none"
-              @click="isProfileModalOpen = false"
-            >
-              Cancel
-            </UButton>
-            <UButton
-              type="submit"
-              color="primary"
-              class="rounded-none"
-            >
-              Save
             </UButton>
           </div>
         </UForm>

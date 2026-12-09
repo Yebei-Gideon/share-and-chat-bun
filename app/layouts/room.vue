@@ -4,17 +4,14 @@ import type { CommandPaletteGroup, NavigationMenuItem } from '@nuxt/ui'
 import type { ChatMessage, SavedRoom, User } from '~/types/chat'
 import { formatBytes } from '~/utils/file'
 import {
-  clearAllVaultData,
   getOrCreateUserProfile,
   getSavedRooms,
   getStorageUsage,
-  updateUserProfile,
   upsertSavedRoom
 } from '~/utils/storage'
 
 const route = useRoute()
 const router = useRouter()
-const toast = useToast()
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
@@ -31,22 +28,38 @@ const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => 
 const requestedDmPeerId = useState<string | null>('p2p_requested_dm_peer_id', () => null)
 
 const isCreateModalOpen = ref(false)
-const isVaultModalOpen = ref(false)
-const isProfileModalOpen = ref(false)
 const sidebarFilter = ref('')
 
 const newRoomName = ref('')
 const newRoomAccessMode = ref<'approval' | 'open'>('approval')
-const editUsername = ref('')
 
 async function refreshVaultStats() {
   vaultStats.value = await getStorageUsage()
+}
+
+function handleStorageSync(event: StorageEvent) {
+  if (event.key === 'p2p_e2ee_profile' && event.newValue) {
+    try {
+      currentUser.value = JSON.parse(event.newValue) as User
+    } catch {
+      // Ignore malformed payload
+    }
+  } else if (event.key === 'p2p_saved_rooms') {
+    savedRooms.value = getSavedRooms()
+  }
 }
 
 onMounted(async () => {
   currentUser.value = getOrCreateUserProfile()
   savedRooms.value = getSavedRooms()
   await refreshVaultStats()
+  window.addEventListener('storage', handleStorageSync)
+})
+
+onBeforeUnmount(() => {
+  if (import.meta.client) {
+    window.removeEventListener('storage', handleStorageSync)
+  }
 })
 
 const activeRoomSlug = computed(() => String(route.params.id || ''))
@@ -142,18 +155,18 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
         onSelect: () => { isCreateModalOpen.value = true }
       },
       {
-        id: 'act-vault',
-        label: 'Manage Browser Storage',
-        suffix: formatBytes(vaultStats.value?.usedBytes ?? 0),
-        icon: 'i-heroicons-circle-stack',
-        onSelect: () => { openVaultModal() }
+        id: 'act-profile',
+        label: 'Customize Profile & Avatar',
+        suffix: currentUser.value.username,
+        icon: 'i-heroicons-user-circle',
+        onSelect: () => router.push('/profile')
       },
       {
-        id: 'act-profile',
-        label: 'Edit Display Name',
-        suffix: currentUser.value.username,
-        icon: 'i-heroicons-user',
-        onSelect: () => { openProfileModal() }
+        id: 'act-vault',
+        label: 'Granular Storage Manager',
+        suffix: formatBytes(vaultStats.value?.usedBytes ?? 0),
+        icon: 'i-heroicons-circle-stack',
+        onSelect: () => router.push('/profile#storage-heading')
       },
       {
         id: 'act-lobby',
@@ -188,41 +201,6 @@ function handleCreateChannel() {
   isCreateModalOpen.value = false
   newRoomName.value = ''
   router.push(`/room/${slug}?host=1&mode=${newRoomAccessMode.value}`)
-}
-
-async function openVaultModal() {
-  await refreshVaultStats()
-  isVaultModalOpen.value = true
-}
-
-async function handleClearVault() {
-  await clearAllVaultData()
-  await refreshVaultStats()
-  toast.add({
-    title: 'Local storage cleared',
-    description: 'All cached messages and files have been removed.',
-    icon: 'i-heroicons-trash',
-    color: 'success'
-  })
-}
-
-function openProfileModal() {
-  editUsername.value = currentUser.value.username
-  isProfileModalOpen.value = true
-}
-
-function handleSaveProfile() {
-  const cleanName = editUsername.value.trim()
-  if (!cleanName)
-    return
-  currentUser.value = updateUserProfile({ username: cleanName })
-  isProfileModalOpen.value = false
-  toast.add({
-    title: 'Display name updated',
-    description: `You are now shown as ${currentUser.value.username}`,
-    icon: 'i-heroicons-check-circle',
-    color: 'success'
-  })
 }
 </script>
 
@@ -338,13 +316,13 @@ function handleSaveProfile() {
             <span class="font-bold text-highlighted">{{ formatBytes(vaultStats?.usedBytes ?? 0) }}</span>
           </div>
           <UButton
+            to="/profile#storage-heading"
             icon="i-heroicons-circle-stack"
             color="neutral"
             variant="outline"
             size="xs"
             block
             class="rounded-none font-mono"
-            @click="openVaultModal"
           >
             Manage Storage
           </UButton>
@@ -352,11 +330,10 @@ function handleSaveProfile() {
       </template>
 
       <template #footer="{ collapsed }">
-        <button
-          type="button"
+        <NuxtLink
+          to="/profile"
           class="flex items-center gap-2.5 p-2 rounded-none bg-default border border-default hover:border-primary transition-colors w-full text-left focus-visible:outline-2 focus-visible:outline-primary"
-          aria-label="Edit display name"
-          @click="openProfileModal"
+          aria-label="Customize profile and avatar"
         >
           <UChip
             color="success"
@@ -378,7 +355,7 @@ function handleSaveProfile() {
               {{ currentUser.username }}
             </p>
             <p class="text-[10px] font-mono text-muted truncate">
-              EDIT PROFILE
+              PROFILE &amp; AVATAR
             </p>
           </div>
           <UIcon
@@ -386,7 +363,7 @@ function handleSaveProfile() {
             name="i-heroicons-pencil-square"
             class="w-3.5 h-3.5 text-muted flex-shrink-0"
           />
-        </button>
+        </NuxtLink>
       </template>
     </UDashboardSidebar>
 
@@ -491,92 +468,6 @@ function handleSaveProfile() {
               :disabled="!newRoomName.trim()"
             >
               Create Channel
-            </UButton>
-          </div>
-        </form>
-      </template>
-    </UModal>
-
-    <!-- Browser Storage Modal -->
-    <UModal
-      v-model:open="isVaultModalOpen"
-      title="Browser Storage"
-      description="All files and messages are stored locally in your browser."
-      :ui="{ content: 'rounded-none' }"
-    >
-      <template #body>
-        <div class="space-y-4">
-          <div class="p-4 rounded-none border border-default bg-elevated">
-            <div class="flex items-center justify-between text-xs mb-1">
-              <span class="text-muted font-mono uppercase">Storage Used</span>
-              <span class="font-bold font-mono text-highlighted">{{ formatBytes(vaultStats?.usedBytes ?? 0) }}</span>
-            </div>
-            <p class="text-[11px] font-mono text-muted">
-              Browser quota: {{ formatBytes(vaultStats?.quotaBytes ?? 0) }}
-            </p>
-          </div>
-
-          <div class="flex justify-between items-center pt-2">
-            <UButton
-              color="error"
-              variant="soft"
-              icon="i-heroicons-trash"
-              class="rounded-none"
-              @click="handleClearVault"
-            >
-              Clear Local Data
-            </UButton>
-            <UButton
-              color="neutral"
-              variant="ghost"
-              class="rounded-none"
-              @click="isVaultModalOpen = false"
-            >
-              Close
-            </UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Edit Profile Modal -->
-    <UModal
-      v-model:open="isProfileModalOpen"
-      title="Display Name"
-      description="Saved locally in this browser."
-      :ui="{ content: 'rounded-none' }"
-    >
-      <template #body>
-        <form
-          class="space-y-4"
-          @submit.prevent="handleSaveProfile"
-        >
-          <UFormField
-            label="Display Name"
-            required
-          >
-            <UInput
-              v-model="editUsername"
-              icon="i-heroicons-user"
-              class="w-full"
-              :ui="{ base: 'rounded-none' }"
-            />
-          </UFormField>
-          <div class="flex justify-end gap-2">
-            <UButton
-              color="neutral"
-              variant="ghost"
-              class="rounded-none"
-              @click="isProfileModalOpen = false"
-            >
-              Cancel
-            </UButton>
-            <UButton
-              type="submit"
-              color="primary"
-              class="rounded-none"
-            >
-              Save
             </UButton>
           </div>
         </form>

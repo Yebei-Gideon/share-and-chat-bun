@@ -67,6 +67,31 @@ export function useP2PSignaling(deps: {
     connectedPeers.value = Array.from(deps.peers.values()).map(p => p.user)
   }
 
+  async function broadcastIdentityUpdate() {
+    const current = toRaw(deps.getCurrentUser())
+    for (const session of deps.peers.values()) {
+      if (session.connected && session.dc?.readyState === 'open' && session.aesKey) {
+        await sendEncryptedToSession(session, {
+          type: 'identity-sync',
+          user: {
+            ...current,
+            safetyFingerprint: localFingerprint.value
+          }
+        })
+      }
+    }
+  }
+
+  watch(
+    () => {
+      const u = deps.getCurrentUser()
+      return `${u.username}|${u.avatarUrl}|${u.avatarColor}`
+    },
+    () => {
+      broadcastIdentityUpdate()
+    }
+  )
+
   function sendSignal(payload: OutgoingSignalMessage) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       p2pLog('Signal:TX', `Sending '${payload.type}'`, { roomId: payload.roomId })
@@ -100,6 +125,9 @@ export function useP2PSignaling(deps: {
     switch (data.type) {
       case 'identity-sync': {
         session.user = { ...session.user, ...data.user }
+        if (deps.activeDmPeer.value?.id === session.user.id) {
+          deps.activeDmPeer.value = { ...session.user }
+        }
         syncConnectedPeers()
         break
       }
