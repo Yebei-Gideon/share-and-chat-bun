@@ -1,37 +1,38 @@
 <!-- app/components/room/RoomHeader.vue -->
 <script setup lang="ts">
-import { useClipboard } from '@vueuse/core'
-import type { User } from '~/types/chat'
+import { useClipboard } from '@vueuse/core';
+
+import type { User } from '~/types/chat';
 
 const props = defineProps<{
-  roomSlug: string
-  activeDmPeer: User | null
-  isHost: boolean
-  roomLocked: boolean
-  admissionState: 'connecting' | 'waiting-approval' | 'admitted' | 'denied' | 'kicked'
-  connectedPeersCount: number
-  pendingKnocksCount: number
-}>()
+  roomSlug: string;
+  activeDmPeer: User | null;
+  isHost: boolean;
+  roomLocked: boolean;
+  admissionState: 'connecting' | 'waiting-approval' | 'admitted' | 'denied' | 'kicked';
+  connectedPeersCount: number;
+  pendingKnocksCount: number;
+}>();
 
 const emit = defineEmits<{
-  (e: 'exit-dm'): void
-  (e: 'open-security'): void
-  (e: 'open-mod'): void
-}>()
+  (e: 'exit-dm'): void;
+  (e: 'open-security'): void;
+  (e: 'open-mod'): void;
+}>();
 
-const toast = useToast()
-const requestUrl = useRequestURL()
-const { copy, copied } = useClipboard()
+const toast = useToast();
+const requestUrl = useRequestURL();
+const { copy, copied } = useClipboard();
 
 async function copyInviteLink() {
-  const url = `${requestUrl.origin}/room/${props.roomSlug}`
-  await copy(url)
+  const url = `${requestUrl.origin}/room/${props.roomSlug}`;
+  await copy(url);
   toast.add({
     title: 'Invite link copied',
     description: url,
     icon: 'i-heroicons-clipboard-document-check',
-    color: 'primary'
-  })
+    color: 'primary',
+  });
 }
 </script>
 
@@ -40,7 +41,7 @@ async function copyInviteLink() {
     class="rounded-none border-b border-default bg-default px-3 sm:px-4 h-14"
     :ui="{
       left: 'gap-2 min-w-0',
-      right: 'gap-1.5'
+      right: 'gap-1.5',
     }"
   >
     <template #leading>

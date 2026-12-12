@@ -1,33 +1,33 @@
-// app/app.config.ts
+/** app/app.config.ts */
 export default defineAppConfig({
   ui: {
     colors: {
       primary: 'indigo',
       secondary: 'cyan',
-      neutral: 'zinc'
+      neutral: 'zinc',
     },
     button: {
       defaultVariants: {
-        size: 'sm'
+        size: 'sm',
       },
       slots: {
-        base: 'rounded-xl font-medium transition-all duration-150 cursor-pointer'
-      }
+        base: 'rounded-xl font-medium transition-all duration-150 cursor-pointer',
+      },
     },
     badge: {
       slots: {
-        base: 'rounded-lg font-semibold'
-      }
+        base: 'rounded-lg font-semibold',
+      },
     },
     dashboardSidebar: {
       slots: {
-        root: 'bg-elevated/50 border-r border-default'
-      }
+        root: 'bg-elevated/50 border-r border-default',
+      },
     },
     dashboardNavbar: {
       slots: {
-        root: 'bg-default/80 backdrop-blur-md border-b border-default'
-      }
-    }
-  }
-})
+        root: 'bg-default/80 backdrop-blur-md border-b border-default',
+      },
+    },
+  },
+});

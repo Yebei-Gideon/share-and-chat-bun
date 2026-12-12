@@ -1,21 +1,22 @@
-// app/composables/useP2P.ts
-import { tryOnMounted, tryOnScopeDispose } from '@vueuse/core'
-import type { FileItem, ReplyTarget, UseP2POptions, User } from '~/types/chat'
+// app/composables/use-p2-p.ts
+import { tryOnMounted, tryOnScopeDispose } from '@vueuse/core';
+
+import type { FileItem, ReplyTarget, UseP2POptions, User } from '~/types/chat';
 
 export function useP2P(
   roomId: MaybeRefOrGetter<string>,
   _currentUserRef: MaybeRefOrGetter<User>,
-  options?: UseP2POptions
+  options?: UseP2POptions,
 ) {
-  const manager = useP2PManager()
+  const manager = useP2PManager();
 
   const activeSession = computed(() => {
-    const id = toValue(roomId)
+    const id = toValue(roomId);
     return manager.ensureRoom(id, {
       createAsHost: Boolean(toValue(options?.createAsHost)),
-      accessMode: toValue(options?.accessMode)
-    })
-  })
+      accessMode: toValue(options?.accessMode),
+    });
+  });
 
   watch(
     () => toValue(roomId),
@@ -23,23 +24,23 @@ export function useP2P(
       if (import.meta.client) {
         manager.ensureRoom(newRoomId, {
           createAsHost: Boolean(toValue(options?.createAsHost)),
-          accessMode: toValue(options?.accessMode)
-        })
-        manager.setViewingRoom(newRoomId)
+          accessMode: toValue(options?.accessMode),
+        });
+        manager.setViewingRoom(newRoomId);
       }
     },
-    { immediate: true }
-  )
+    { immediate: true },
+  );
 
   tryOnMounted(() => {
-    manager.setViewingRoom(toValue(roomId))
-  })
+    manager.setViewingRoom(toValue(roomId));
+  });
 
   tryOnScopeDispose(() => {
     if (toValue(roomId)) {
-      manager.setViewingRoom(null)
+      manager.setViewingRoom(null);
     }
-  })
+  });
 
   return {
     messages: computed(() => activeSession.value.messages.value),
@@ -62,13 +63,13 @@ export function useP2P(
       content: string,
       files?: FileItem[],
       type: 'text' | 'file' | 'folder' = 'text',
-      replyTo?: ReplyTarget | null
+      replyTo?: ReplyTarget | null,
     ) => activeSession.value.sendTextMessage(content, files, type, replyTo),
     sendFilesAndMessage: (
       rawFiles: File[],
       caption: string,
       isFolder: boolean,
-      replyTo?: ReplyTarget | null
+      replyTo?: ReplyTarget | null,
     ) => activeSession.value.sendFilesAndMessage(rawFiles, caption, isFolder, replyTo),
     sendTyping: (isTyping: boolean) => activeSession.value.sendTyping(isTyping),
     deleteMessage: (messageId: string) => activeSession.value.deleteMessage(messageId),
@@ -77,6 +78,6 @@ export function useP2P(
     kickPeer: (targetUserId: string) => activeSession.value.kickPeer(targetUserId),
     toggleRoomLock: () => activeSession.value.toggleRoomLock(),
     setRoomAccessMode: (mode: 'open' | 'approval') => activeSession.value.setRoomAccessMode(mode),
-    leaveCurrentRoom: () => manager.leaveRoom(toValue(roomId))
-  }
+    leaveCurrentRoom: () => manager.leaveRoom(toValue(roomId)),
+  };
 }

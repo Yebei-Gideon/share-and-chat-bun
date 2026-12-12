@@ -1,36 +1,41 @@
 <!-- app/components/room/RoomPeerBar.vue -->
 <script setup lang="ts">
-import type { ContextMenuItem } from '@nuxt/ui'
-import { useClipboard } from '@vueuse/core'
-import type { User } from '~/types/chat'
+import { useClipboard } from '@vueuse/core';
+
+import type { ContextMenuItem } from '@nuxt/ui';
+import type { User } from '~/types/chat';
 
 const props = defineProps<{
-  roomSlug: string
-  peers: User[]
-  activeDmPeer: User | null
-  isHost?: boolean
-  typingUsernames?: string[]
-}>()
+  roomSlug: string;
+  peers: User[];
+  activeDmPeer: User | null;
+  isHost?: boolean;
+  typingUsernames?: string[];
+}>();
 
 const emit = defineEmits<{
-  (e: 'select', peer: User | null): void
-  (e: 'kick-peer', userId: string): void
-}>()
+  (e: 'select', peer: User | null): void;
+  (e: 'kick-peer', userId: string): void;
+}>();
 
-const toast = useToast()
-const { copy } = useClipboard()
+const toast = useToast();
+const { copy } = useClipboard();
 
 function isPeerTyping(username: string): boolean {
-  return Boolean(props.typingUsernames?.includes(username))
+  return Boolean(props.typingUsernames?.includes(username));
 }
 
 function getPeerMenuItems(peer: User): ContextMenuItem[][] {
   const groups: ContextMenuItem[][] = [
     [
       {
-        label: props.activeDmPeer?.id === peer.id ? 'Return to Room Chat' : `Direct Message @${peer.username}`,
+        label: props.activeDmPeer?.id === peer.id
+          ? 'Return to Room Chat'
+          : `Direct Message @${peer.username}`,
         icon: 'i-heroicons-lock-closed',
-        onSelect: () => emit('select', props.activeDmPeer?.id === peer.id ? null : peer)
+        onSelect: () => emit('select', props.activeDmPeer?.id === peer.id
+          ? null
+          : peer),
       },
       {
         label: 'Copy Key Fingerprint',
@@ -38,18 +43,18 @@ function getPeerMenuItems(peer: User): ContextMenuItem[][] {
         disabled: !peer.safetyFingerprint,
         onSelect: async () => {
           if (!peer.safetyFingerprint)
-            return
-          await copy(peer.safetyFingerprint)
+            return;
+          await copy(peer.safetyFingerprint);
           toast.add({
             title: 'Key fingerprint copied',
             description: peer.safetyFingerprint,
             icon: 'i-heroicons-clipboard-document-check',
-            color: 'success'
-          })
-        }
-      }
-    ]
-  ]
+            color: 'success',
+          });
+        },
+      },
+    ],
+  ];
 
   if (props.isHost) {
     groups.push([
@@ -57,12 +62,12 @@ function getPeerMenuItems(peer: User): ContextMenuItem[][] {
         label: `Remove ${peer.username}`,
         icon: 'i-heroicons-no-symbol',
         color: 'error',
-        onSelect: () => emit('kick-peer', peer.id)
-      }
-    ])
+        onSelect: () => emit('kick-peer', peer.id),
+      },
+    ]);
   }
 
-  return groups
+  return groups;
 }
 </script>
 

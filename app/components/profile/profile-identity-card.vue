@@ -1,64 +1,65 @@
 <!-- app/components/profile/ProfileIdentityCard.vue -->
 <script setup lang="ts">
-import { useClipboard } from '@vueuse/core'
-import type { User } from '~/types/chat'
+import { useClipboard } from '@vueuse/core';
+
 import {
   ACCENT_COLORS,
   AVATAR_PROVIDERS,
   buildFallbackAvatarDataUrl,
-  fetchRandomUsername
-} from '~/utils/identity'
+  fetchRandomUsername,
+} from '~/utils/identity';
+
+import type { User } from '~/types/chat';
 
 const props = defineProps<{
-  currentUser: User
-}>()
+  currentUser: User;
+}>();
 
 const emit = defineEmits<{
   (e: 'save', payload: {
-    username: string
-    avatarColor: string
-    avatarUrl: string
-    updatePastLocalMessages: boolean
-  }): Promise<void> | void
-}>()
+    username: string;
+    avatarColor: string;
+    avatarUrl: string;
+    updatePastLocalMessages: boolean;
+  }): Promise<void> | void;
+}>();
 
-const toast = useToast()
-const { copy, copied } = useClipboard()
+const toast = useToast();
+const { copy, copied } = useClipboard();
 
-const draftUsername = ref('')
-const draftColor = ref('indigo')
-const selectedProviderId = ref('dicebear-thumbs')
-const avatarSeed = ref('')
-const customAvatarUrl = ref('')
-const useCustomUrl = ref(false)
-const updatePastLocalMessages = ref(true)
-const isGeneratingName = ref(false)
-const avatarLoadError = ref(false)
+const draftUsername = ref('');
+const draftColor = ref('indigo');
+const selectedProviderId = ref('dicebear-thumbs');
+const avatarSeed = ref('');
+const customAvatarUrl = ref('');
+const useCustomUrl = ref(false);
+const updatePastLocalMessages = ref(true);
+const isGeneratingName = ref(false);
+const avatarLoadError = ref(false);
 
 function detectProviderFromUrl(url: string) {
   if (!url)
-    return
+    return;
   if (url.includes('robohash.org')) {
     if (url.includes('set=set2'))
-      selectedProviderId.value = 'robohash-monsters'
+      selectedProviderId.value = 'robohash-monsters';
     else if (url.includes('set=set4'))
-      selectedProviderId.value = 'robohash-cats'
+      selectedProviderId.value = 'robohash-cats';
     else
-      selectedProviderId.value = 'robohash-robots'
-    return
+      selectedProviderId.value = 'robohash-robots';
+    return;
   }
   if (url.includes('ui-avatars.com')) {
-    selectedProviderId.value = 'ui-avatars'
-    return
+    selectedProviderId.value = 'ui-avatars';
+    return;
   }
   const match = AVATAR_PROVIDERS.find(p =>
-    p.category === 'DiceBear' && url.includes(`/${p.id.replace('dicebear-', '')}/`)
-  )
+    p.category === 'DiceBear' && url.includes(`/${p.id.replace('dicebear-', '')}/`));
   if (match) {
-    selectedProviderId.value = match.id
+    selectedProviderId.value = match.id;
   } else if (!url.includes('api.dicebear.com')) {
-    useCustomUrl.value = true
-    customAvatarUrl.value = url
+    useCustomUrl.value = true;
+    customAvatarUrl.value = url;
   }
 }
 
@@ -66,87 +67,91 @@ watch(
   () => props.currentUser,
   (profile) => {
     if (!profile?.id)
-      return
+      return;
     if (!draftUsername.value) {
-      draftUsername.value = profile.username
-      draftColor.value = profile.avatarColor || 'indigo'
-      avatarSeed.value = profile.username
-      detectProviderFromUrl(profile.avatarUrl)
+      draftUsername.value = profile.username;
+      draftColor.value = profile.avatarColor || 'indigo';
+      avatarSeed.value = profile.username;
+      detectProviderFromUrl(profile.avatarUrl);
     }
   },
-  { immediate: true }
-)
+  { immediate: true },
+);
 
-watch([selectedProviderId, avatarSeed, customAvatarUrl, useCustomUrl], () => {
-  avatarLoadError.value = false
-})
+watch([
+  selectedProviderId,
+  avatarSeed,
+  customAvatarUrl,
+  useCustomUrl,
+], () => {
+  avatarLoadError.value = false;
+});
 
 const activeProvider = computed(() =>
-  AVATAR_PROVIDERS.find(p => p.id === selectedProviderId.value) ?? AVATAR_PROVIDERS[0]!
-)
+  AVATAR_PROVIDERS.find(p => p.id === selectedProviderId.value) ?? AVATAR_PROVIDERS[0]!);
 
 const previewAvatarUrl = computed(() => {
   if (avatarLoadError.value) {
-    return buildFallbackAvatarDataUrl(draftUsername.value || 'U', draftColor.value)
+    return buildFallbackAvatarDataUrl(draftUsername.value || 'U', draftColor.value);
   }
   if (useCustomUrl.value && customAvatarUrl.value.trim()) {
-    return customAvatarUrl.value.trim()
+    return customAvatarUrl.value.trim();
   }
-  const seed = avatarSeed.value.trim() || draftUsername.value.trim() || 'seed'
-  return activeProvider.value.buildUrl(seed, draftColor.value)
-})
+  const seed = avatarSeed.value.trim() || draftUsername.value.trim() || 'seed';
+  return activeProvider.value.buildUrl(seed, draftColor.value);
+});
 
 const hasUnsavedChanges = computed(() => {
   return (
     draftUsername.value.trim() !== props.currentUser.username
     || draftColor.value !== props.currentUser.avatarColor
     || previewAvatarUrl.value !== props.currentUser.avatarUrl
-  )
-})
+  );
+});
 
 async function handleGenerateRandomUsername() {
-  isGeneratingName.value = true
+  isGeneratingName.value = true;
   try {
-    const result = await fetchRandomUsername()
-    draftUsername.value = result.username
+    const result = await fetchRandomUsername();
+    draftUsername.value = result.username;
     if (!useCustomUrl.value) {
-      avatarSeed.value = result.username
+      avatarSeed.value = result.username;
     }
     toast.add({
       title: `Generated: ${result.username}`,
       description: `Source: ${result.source}`,
       icon: 'i-heroicons-sparkles',
-      color: 'primary'
-    })
+      color: 'primary',
+    });
   } finally {
-    isGeneratingName.value = false
+    isGeneratingName.value = false;
   }
 }
 
 function handleRandomizeAvatarSeed() {
-  useCustomUrl.value = false
-  avatarLoadError.value = false
-  avatarSeed.value = `${draftUsername.value || 'user'}-${Math.random().toString(36).slice(2, 8)}`
+  useCustomUrl.value = false;
+  avatarLoadError.value = false;
+  avatarSeed.value = `${draftUsername.value || 'user'}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function handleSave() {
-  const cleanName = draftUsername.value.trim()
+  const cleanName = draftUsername.value.trim();
   if (!cleanName) {
     toast.add({
       title: 'Username required',
       description: 'Please enter a display name before saving.',
       icon: 'i-heroicons-exclamation-triangle',
-      color: 'warning'
-    })
-    return
+      color: 'warning',
+    });
+    return;
   }
 
   emit('save', {
     username: cleanName,
     avatarColor: draftColor.value,
     avatarUrl: previewAvatarUrl.value,
-    updatePastLocalMessages: updatePastLocalMessages.value
-  })
+    updatePastLocalMessages: updatePastLocalMessages.value,
+  });
 }
 </script>
 

@@ -1,12 +1,12 @@
 <!-- app/components/AppLogo.vue -->
 <script setup lang="ts">
 withDefaults(defineProps<{
-  size?: number | string
-  showWordmark?: boolean
+  size?: number | string;
+  showWordmark?: boolean;
 }>(), {
   size: 36,
-  showWordmark: false
-})
+  showWordmark: false,
+});
 </script>
 
 <template>

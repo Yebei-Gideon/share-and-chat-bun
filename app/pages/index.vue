@@ -1,57 +1,59 @@
 <!-- app/pages/index.vue -->
 <script setup lang="ts">
-import { formatTimeAgo, useActiveElement, useClipboard, useMagicKeys, whenever } from '@vueuse/core'
-import type { SavedRoom, User } from '~/types/chat'
-import { formatBytes } from '~/utils/file'
-import { AVATAR_PROVIDERS, fetchRandomUsername } from '~/utils/identity'
+import { formatTimeAgo, useActiveElement, useClipboard, useMagicKeys, whenever } from '@vueuse/core';
+
+import { formatBytes } from '~/utils/file';
+import { AVATAR_PROVIDERS, fetchRandomUsername } from '~/utils/identity';
 import {
   getOrCreateUserProfile,
   getSavedRooms,
   updateUserProfile,
-  upsertSavedRoom
-} from '~/utils/storage'
+  upsertSavedRoom,
+} from '~/utils/storage';
+
+import type { SavedRoom, User } from '~/types/chat';
 
 definePageMeta({
-  layout: 'default'
-})
+  layout: 'default',
+});
 
-const router = useRouter()
-const toast = useToast()
-const requestUrl = useRequestURL()
+const router = useRouter();
+const toast = useToast();
+const requestUrl = useRequestURL();
 
-const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
-const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms())
-const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
+const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile());
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms());
+const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }));
 
 const joinState = reactive({
-  slug: ''
-})
+  slug: '',
+});
 
 const createState = reactive({
   slug: '',
-  accessMode: 'approval' as 'approval' | 'open'
-})
+  accessMode: 'approval' as 'approval' | 'open',
+});
 
-const joinInputContainerRef = ref<HTMLElement | null>(null)
-const isShufflingIdentity = ref(false)
+const joinInputContainerRef = ref<HTMLElement | null>(null);
+const isShufflingIdentity = ref(false);
 
-const { copy, copied } = useClipboard()
-const copiedRoomId = ref<string | null>(null)
+const { copy, copied } = useClipboard();
+const copiedRoomId = ref<string | null>(null);
 
-const activeElement = useActiveElement()
-const keys = useMagicKeys()
+const activeElement = useActiveElement();
+const keys = useMagicKeys();
 
 const isInputFocused = computed(() => {
-  const tag = activeElement.value?.tagName.toLowerCase()
-  return tag === 'input' || tag === 'textarea' || activeElement.value?.isContentEditable
-})
+  const tag = activeElement.value?.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || activeElement.value?.isContentEditable;
+});
 
 if (keys['/']) {
   whenever(keys['/'], () => {
     if (isInputFocused.value)
-      return
-    joinInputContainerRef.value?.querySelector('input')?.focus()
-  })
+      return;
+    joinInputContainerRef.value?.querySelector('input')?.focus();
+  });
 }
 
 const sanitizedJoinPreview = computed(() =>
@@ -60,78 +62,76 @@ const sanitizedJoinPreview = computed(() =>
     .replace(/^.*\/room\//, '')
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-|-$/g, '')
-)
+    .replace(/^-|-$/g, ''));
 
 const sanitizedCreatePreview = computed(() =>
   createState.slug
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-|-$/g, '')
-)
+    .replace(/^-|-$/g, ''));
 
 const storagePercent = computed(() => {
   if (!vaultStats.value.quotaBytes)
-    return 0
-  return Math.min(100, Math.round((vaultStats.value.usedBytes / vaultStats.value.quotaBytes) * 100))
-})
+    return 0;
+  return Math.min(100, Math.round((vaultStats.value.usedBytes / vaultStats.value.quotaBytes) * 100));
+});
 
 async function handleQuickShuffleIdentity() {
-  isShufflingIdentity.value = true
+  isShufflingIdentity.value = true;
   try {
-    const { username, source } = await fetchRandomUsername()
-    const provider = AVATAR_PROVIDERS[Math.floor(Math.random() * AVATAR_PROVIDERS.length)] ?? AVATAR_PROVIDERS[0]!
-    const avatarUrl = provider.buildUrl(username, currentUser.value.avatarColor)
-    currentUser.value = updateUserProfile({ username, avatarUrl })
+    const { username, source } = await fetchRandomUsername();
+    const provider = AVATAR_PROVIDERS[Math.floor(Math.random() * AVATAR_PROVIDERS.length)] ?? AVATAR_PROVIDERS[0]!;
+    const avatarUrl = provider.buildUrl(username, currentUser.value.avatarColor);
+    currentUser.value = updateUserProfile({ username, avatarUrl });
     toast.add({
       title: `Identity updated: ${username}`,
       description: `${provider.label} • ${source}`,
       icon: 'i-heroicons-sparkles',
-      color: 'primary'
-    })
+      color: 'primary',
+    });
   } finally {
-    isShufflingIdentity.value = false
+    isShufflingIdentity.value = false;
   }
 }
 
 function handleJoinRoom() {
-  const clean = sanitizedJoinPreview.value
+  const clean = sanitizedJoinPreview.value;
   if (!clean)
-    return
-  router.push(`/room/${clean}`)
+    return;
+  router.push(`/room/${clean}`);
 }
 
 function handleQuickCreate() {
-  const clean = sanitizedCreatePreview.value
+  const clean = sanitizedCreatePreview.value;
   if (!clean)
-    return
+    return;
 
   savedRooms.value = upsertSavedRoom({
     id: clean,
     name: clean,
     role: 'host',
     accessMode: createState.accessMode,
-    joinedAt: Date.now()
-  })
+    joinedAt: Date.now(),
+  });
 
-  router.push(`/room/${clean}?host=1&mode=${createState.accessMode}`)
+  router.push(`/room/${clean}?host=1&mode=${createState.accessMode}`);
 }
 
 async function copyRoomInvite(roomId: string) {
-  const url = `${requestUrl.origin}/room/${roomId}`
-  await copy(url)
-  copiedRoomId.value = roomId
+  const url = `${requestUrl.origin}/room/${roomId}`;
+  await copy(url);
+  copiedRoomId.value = roomId;
   toast.add({
     title: 'Invite link copied',
     description: url,
     icon: 'i-heroicons-clipboard-document-check',
-    color: 'primary'
-  })
+    color: 'primary',
+  });
 }
 
 function formatJoinedAgo(timestamp: number) {
-  return formatTimeAgo(new Date(timestamp))
+  return formatTimeAgo(new Date(timestamp));
 }
 </script>
 
@@ -170,7 +170,7 @@ function formatJoinedAgo(timestamp: number) {
           </h1>
 
           <p class="text-sm sm:text-base text-muted max-w-2xl leading-relaxed">
-            Send files, folders, and encrypted messages directly between browsers. Nothing is uploaded to a central server—your files and chat history stay on your device.
+            Send files, folders, and encrypted messages directly between browsers. Nothing is uploaded to a central server-your files and chat history stay on your device.
           </p>
         </div>
 

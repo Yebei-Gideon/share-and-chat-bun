@@ -1,38 +1,41 @@
 <!-- app/pages/room/[id].vue -->
 <script setup lang="ts">
-import type { ContextMenuItem } from '@nuxt/ui'
-import { useActiveElement, useClipboard, useMagicKeys, whenever } from '@vueuse/core'
-import type { ChatMessage, ReplyTarget, SavedRoom, User } from '~/types/chat'
-import { getOrCreateUserProfile } from '~/utils/storage'
+import { useActiveElement, useClipboard, useMagicKeys, whenever } from '@vueuse/core';
+
+import { getOrCreateUserProfile } from '~/utils/storage';
+
+import type { ContextMenuItem } from '@nuxt/ui';
+import type { ChatMessage, ReplyTarget, SavedRoom, User } from '~/types/chat';
 
 definePageMeta({
-  layout: 'room'
-})
+  layout: 'room',
+});
 
-const route = useRoute()
-const router = useRouter()
-const toast = useToast()
-const requestUrl = useRequestURL()
+const route = useRoute();
+const router = useRouter();
+const toast = useToast();
+const requestUrl = useRequestURL();
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
   username: 'Guest',
   avatarColor: 'primary',
-  avatarUrl: ''
-}))
-const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
+  avatarUrl: '',
+}));
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => []);
 
 onMounted(() => {
   if (!currentUser.value.id) {
-    currentUser.value = getOrCreateUserProfile()
+    currentUser.value = getOrCreateUserProfile();
   }
-})
+});
 
-const roomSlug = computed(() => String(route.params.id || 'general'))
-const createAsHost = computed(() => route.query.host === '1')
+const roomSlug = computed(() => String(route.params.id || 'general'));
+const createAsHost = computed(() => route.query.host === '1');
 const initialMode = computed<'open' | 'approval'>(() =>
-  route.query.mode === 'open' ? 'open' : 'approval'
-)
+  route.query.mode === 'open'
+    ? 'open'
+    : 'approval');
 
 const {
   messages,
@@ -59,136 +62,141 @@ const {
   kickPeer,
   toggleRoomLock,
   setRoomAccessMode,
-  leaveCurrentRoom
+  leaveCurrentRoom,
 } = useP2P(roomSlug, currentUser, {
   createAsHost,
-  accessMode: initialMode
-})
+  accessMode: initialMode,
+});
 
-const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
-const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => [])
-const requestedDmPeerId = useState<string | null>('p2p_requested_dm_peer_id', () => null)
+const activeRoomPeers = useState<User[]>('p2p_active_peers', () => []);
+const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => []);
+const requestedDmPeerId = useState<string | null>('p2p_requested_dm_peer_id', () => null);
 
 watchEffect(() => {
-  activeRoomPeers.value = connectedPeers.value
-  activeRoomMessages.value = messages.value
-})
+  activeRoomPeers.value = connectedPeers.value;
+  activeRoomMessages.value = messages.value;
+});
 
 watch(requestedDmPeerId, async (targetId) => {
   if (!targetId)
-    return
+    return;
   if (targetId === '__ROOM__') {
-    await selectDmPeer(null)
+    await selectDmPeer(null);
   } else {
-    await selectDmPeerById(targetId)
+    await selectDmPeerById(targetId);
   }
-  requestedDmPeerId.value = null
-})
+  requestedDmPeerId.value = null;
+});
 
 onBeforeUnmount(() => {
-  activeRoomPeers.value = []
-  activeRoomMessages.value = []
-  requestedDmPeerId.value = null
-})
+  activeRoomPeers.value = [];
+  activeRoomMessages.value = [];
+  requestedDmPeerId.value = null;
+});
 
-const messageSearchQuery = ref('')
-const messageTypeFilter = ref<'all' | 'files' | 'text'>('all')
-const showInspectorBento = ref(true)
-const searchInputWrapperRef = ref<HTMLElement | null>(null)
+const messageSearchQuery = ref('');
+const messageTypeFilter = ref<'all' | 'files' | 'text'>('all');
+const showInspectorBento = ref(true);
+const searchInputWrapperRef = ref<HTMLElement | null>(null);
 
-const { copy, copied } = useClipboard()
-const activeElement = useActiveElement()
-const keys = useMagicKeys()
+const { copy, copied } = useClipboard();
+const activeElement = useActiveElement();
+const keys = useMagicKeys();
 
 const isInputFocused = computed(() => {
-  const tag = activeElement.value?.tagName.toLowerCase()
-  return tag === 'input' || tag === 'textarea' || activeElement.value?.isContentEditable
-})
+  const tag = activeElement.value?.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || activeElement.value?.isContentEditable;
+});
 
 if (keys['/']) {
   whenever(keys['/'], () => {
     if (isInputFocused.value)
-      return
-    searchInputWrapperRef.value?.querySelector('input')?.focus()
-  })
+      return;
+    searchInputWrapperRef.value?.querySelector('input')?.focus();
+  });
 }
 
 const filteredMessages = computed(() => {
-  let list = messages.value
+  let list = messages.value;
 
   if (messageTypeFilter.value === 'files') {
-    list = list.filter(m => m.type === 'file' || m.type === 'folder' || (m.files && m.files.length > 0))
+    list = list.filter(m => m.type === 'file' || m.type === 'folder' || (m.files && m.files.length > 0));
   } else if (messageTypeFilter.value === 'text') {
-    list = list.filter(m => m.type === 'text' && (!m.files || m.files.length === 0))
+    list = list.filter(m => m.type === 'text' && (!m.files || m.files.length === 0));
   }
 
-  const q = messageSearchQuery.value.trim().toLowerCase()
+  const q = messageSearchQuery.value.trim().toLowerCase();
   if (!q)
-    return list
+    return list;
 
   return list.filter((m) => {
-    const contentMatch = m.content.toLowerCase().includes(q)
-    const senderMatch = m.senderName.toLowerCase().includes(q)
-    const fileMatch = m.files?.some(f => f.name.toLowerCase().includes(q) || f.relativePath?.toLowerCase().includes(q))
-    return contentMatch || senderMatch || Boolean(fileMatch)
-  })
-})
+    const contentMatch = m.content.toLowerCase().includes(q);
+    const senderMatch = m.senderName.toLowerCase().includes(q);
+    const fileMatch = m.files?.some(f => f.name.toLowerCase().includes(q) || f.relativePath?.toLowerCase().includes(q));
+    return contentMatch || senderMatch || Boolean(fileMatch);
+  });
+});
 
 const sharedFilesCount = computed(() =>
-  messages.value.reduce((acc, m) => acc + (m.files?.length ?? 0), 0)
-)
+  messages.value.reduce((acc, m) => acc + (m.files?.length ?? 0), 0));
 
-const replyingTo = ref<ReplyTarget | null>(null)
-const isModDrawerOpen = ref(false)
-const isSecurityModalOpen = ref(false)
+const replyingTo = ref<ReplyTarget | null>(null);
+const isModDrawerOpen = ref(false);
+const isSecurityModalOpen = ref(false);
 
 watch(admissionState, (state) => {
   if (state === 'admitted' && route.query.host) {
-    router.replace(`/room/${roomSlug.value}`)
+    router.replace(`/room/${roomSlug.value}`);
   }
-})
+});
 
 async function handleCopyInvite() {
-  const url = `${requestUrl.origin}/room/${roomSlug.value}`
-  await copy(url)
+  const url = `${requestUrl.origin}/room/${roomSlug.value}`;
+  await copy(url);
   toast.add({
     title: 'Invite link copied',
     description: url,
     icon: 'i-heroicons-clipboard-document-check',
-    color: 'primary'
-  })
+    color: 'primary',
+  });
 }
 
 function handleLeaveRoom() {
-  const leftSlug = roomSlug.value
-  savedRooms.value = leaveCurrentRoom()
+  const leftSlug = roomSlug.value;
+  savedRooms.value = leaveCurrentRoom();
   toast.add({
     title: `Left #${leftSlug}`,
     description: 'Disconnected from room.',
     icon: 'i-heroicons-arrow-right-on-rectangle',
-    color: 'neutral'
-  })
-  const next = savedRooms.value[0]
-  router.push(next ? `/room/${next.id}` : '/')
+    color: 'neutral',
+  });
+  const next = savedRooms.value[0];
+  router.push(next
+    ? `/room/${next.id}`
+    : '/');
 }
 
 async function handleSendText(content: string) {
-  await sendTextMessage(content, undefined, 'text', replyingTo.value)
-  replyingTo.value = null
+  await sendTextMessage(content, undefined, 'text', replyingTo.value);
+  replyingTo.value = null;
 }
 
-async function handleSendFiles(payload: { files: File[], caption: string, isFolder: boolean }) {
-  await sendFilesAndMessage(payload.files, payload.caption, payload.isFolder, replyingTo.value)
-  replyingTo.value = null
+async function handleSendFiles(payload: { files: File[]; caption: string; isFolder: boolean }) {
+  await sendFilesAndMessage(payload.files, payload.caption, payload.isFolder, replyingTo.value);
+  replyingTo.value = null;
 }
 
 function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
   const groups: ContextMenuItem[][] = [
     [
       {
-        label: activeDmPeer.value?.id === peer.id ? 'Return to Room Chat' : `Direct Message @${peer.username}`,
+        label: activeDmPeer.value?.id === peer.id
+          ? 'Return to Room Chat'
+          : `Direct Message @${peer.username}`,
         icon: 'i-heroicons-lock-closed',
-        onSelect: () => selectDmPeer(activeDmPeer.value?.id === peer.id ? null : peer)
+        onSelect: () => selectDmPeer(activeDmPeer.value?.id === peer.id
+          ? null
+          : peer),
       },
       {
         label: 'Copy Key Fingerprint',
@@ -196,18 +204,18 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
         disabled: !peer.safetyFingerprint,
         onSelect: async () => {
           if (!peer.safetyFingerprint)
-            return
-          await copy(peer.safetyFingerprint)
+            return;
+          await copy(peer.safetyFingerprint);
           toast.add({
             title: 'Key fingerprint copied',
             description: peer.safetyFingerprint,
             icon: 'i-heroicons-clipboard-document-check',
-            color: 'success'
-          })
-        }
-      }
-    ]
-  ]
+            color: 'success',
+          });
+        },
+      },
+    ],
+  ];
 
   if (isHost.value) {
     groups.push([
@@ -215,12 +223,12 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
         label: `Remove ${peer.username}`,
         icon: 'i-heroicons-no-symbol',
         color: 'error',
-        onSelect: () => kickPeer(peer.id)
-      }
-    ])
+        onSelect: () => kickPeer(peer.id),
+      },
+    ]);
   }
 
-  return groups
+  return groups;
 }
 </script>
 
@@ -229,7 +237,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
     id="active-room-panel"
     class="rounded-none"
     :ui="{
-      body: 'p-0 flex-1 overflow-hidden'
+      body: 'p-0 flex-1 overflow-hidden',
     }"
   >
     <template #header>
@@ -237,7 +245,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
         class="rounded-none border-b border-default bg-default px-3 sm:px-4 h-14"
         :ui="{
           left: 'gap-2 min-w-0',
-          right: 'gap-1.5 sm:gap-2'
+          right: 'gap-1.5 sm:gap-2',
         }"
       >
         <template #leading>
@@ -437,7 +445,7 @@ function getSidebarPeerMenuItems(peer: User): ContextMenuItem[][] {
               v-for="tab in ([
                 { key: 'all', label: 'All' },
                 { key: 'files', label: 'Files' },
-                { key: 'text', label: 'Text' }
+                { key: 'text', label: 'Text' },
               ] as const)"
               :key="tab.key"
               type="button"

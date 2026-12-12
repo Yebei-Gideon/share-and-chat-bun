@@ -1,16 +1,17 @@
 <!-- app/components/room/RoomSecurityModal.vue -->
 <script setup lang="ts">
-import { useClipboard } from '@vueuse/core'
-import type { User } from '~/types/chat'
+import { useClipboard } from '@vueuse/core';
 
-const open = defineModel<boolean>('open', { default: false })
+import type { User } from '~/types/chat';
 
 const props = defineProps<{
-  localFingerprint: string
-  connectedPeers: User[]
-}>()
+  localFingerprint: string;
+  connectedPeers: User[];
+}>();
 
-const { copy, copied } = useClipboard()
+const open = defineModel<boolean>('open', { default: false });
+
+const { copy, copied } = useClipboard();
 </script>
 
 <template>

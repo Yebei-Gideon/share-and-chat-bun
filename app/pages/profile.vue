@@ -1,6 +1,5 @@
 <!-- app/pages/profile.vue -->
 <script setup lang="ts">
-import type { ChatMessage, SavedRoom, StoredFileRecord, User } from '~/types/chat'
 import {
   clearAllVaultData,
   deleteFileBlobFromIDB,
@@ -15,69 +14,71 @@ import {
   saveMessageToIDB,
   setGlobalWipeCutoff,
   setRoomWipeCutoff,
-  updateUserProfile
-} from '~/utils/storage'
+  updateUserProfile,
+} from '~/utils/storage';
 
-const toast = useToast()
-const router = useRouter()
-const p2pManager = useP2PManager()
+import type { ChatMessage, SavedRoom, StoredFileRecord, User } from '~/types/chat';
+
+const toast = useToast();
+const router = useRouter();
+const p2pManager = useP2PManager();
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
   username: 'Guest',
   avatarColor: 'indigo',
-  avatarUrl: ''
-}))
-const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
+  avatarUrl: '',
+}));
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => []);
 
-const storageUsage = ref({ usedBytes: 0, quotaBytes: 0 })
-const storedMessages = ref<ChatMessage[]>([])
-const storedFiles = ref<StoredFileRecord[]>([])
-const isLoadingStorage = ref(true)
+const storageUsage = ref({ usedBytes: 0, quotaBytes: 0 });
+const storedMessages = ref<ChatMessage[]>([]);
+const storedFiles = ref<StoredFileRecord[]>([]);
+const isLoadingStorage = ref(true);
 
 async function refreshStorageData() {
-  isLoadingStorage.value = true
+  isLoadingStorage.value = true;
   try {
     const [usage, msgs, files] = await Promise.all([
       getStorageUsage(),
       getAllStoredMessages(),
-      getAllStoredFiles()
-    ])
-    storageUsage.value = usage
-    storedMessages.value = msgs
-    storedFiles.value = files
-    savedRooms.value = getSavedRooms()
+      getAllStoredFiles(),
+    ]);
+    storageUsage.value = usage;
+    storedMessages.value = msgs;
+    storedFiles.value = files;
+    savedRooms.value = getSavedRooms();
   } finally {
-    isLoadingStorage.value = false
+    isLoadingStorage.value = false;
   }
 }
 
 onMounted(async () => {
-  currentUser.value = getOrCreateUserProfile()
-  await refreshStorageData()
-})
+  currentUser.value = getOrCreateUserProfile();
+  await refreshStorageData();
+});
 
 async function handleSaveProfile(payload: {
-  username: string
-  avatarColor: string
-  avatarUrl: string
-  updatePastLocalMessages: boolean
+  username: string;
+  avatarColor: string;
+  avatarUrl: string;
+  updatePastLocalMessages: boolean;
 }) {
   const updated = updateUserProfile({
     username: payload.username,
     avatarColor: payload.avatarColor,
-    avatarUrl: payload.avatarUrl
-  })
+    avatarUrl: payload.avatarUrl,
+  });
 
-  currentUser.value = { ...updated }
+  currentUser.value = { ...updated };
 
   if (payload.updatePastLocalMessages) {
-    const myMessages = storedMessages.value.filter(m => m.senderId === updated.id)
+    const myMessages = storedMessages.value.filter(m => m.senderId === updated.id);
     for (const msg of myMessages) {
-      msg.senderName = updated.username
-      msg.avatarUrl = updated.avatarUrl
-      msg.avatarColor = updated.avatarColor
-      await saveMessageToIDB(msg)
+      msg.senderName = updated.username;
+      msg.avatarUrl = updated.avatarUrl;
+      msg.avatarColor = updated.avatarColor;
+      await saveMessageToIDB(msg);
     }
   }
 
@@ -85,73 +86,83 @@ async function handleSaveProfile(payload: {
     title: 'Profile saved',
     description: `Active identity updated to @${updated.username}`,
     icon: 'i-heroicons-check-circle',
-    color: 'success'
-  })
+    color: 'success',
+  });
 }
 
-async function handleDeleteSingleFile(payload: { id: string, name: string }) {
-  await deleteFileBlobFromIDB(payload.id)
-  await refreshStorageData()
+async function handleDeleteSingleFile(payload: { id: string; name: string }) {
+  await deleteFileBlobFromIDB(payload.id);
+  await refreshStorageData();
   toast.add({
     title: 'File deleted from vault',
     description: payload.name,
     icon: 'i-heroicons-trash',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
 }
 
 async function handleClearRoomMessages(roomId: string) {
-  await deleteMessagesByRoom(roomId)
-  setRoomWipeCutoff(roomId)
-  p2pManager.clearRoomMessagesInMemory(roomId)
+  await deleteMessagesByRoom(roomId);
+  setRoomWipeCutoff(roomId);
+  p2pManager.clearRoomMessagesInMemory(roomId);
   if (import.meta.client) {
-    localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({ roomId, at: Date.now() }))
+    localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({
+      roomId,
+      at: Date.now(),
+    }));
   }
-  await refreshStorageData()
+  await refreshStorageData();
   toast.add({
     title: `Cleared messages in #${roomId}`,
     icon: 'i-heroicons-trash',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
 }
 
 async function handleClearRoomFiles(roomId: string) {
-  await deleteFilesByRoom(roomId)
-  await refreshStorageData()
+  await deleteFilesByRoom(roomId);
+  await refreshStorageData();
   toast.add({
     title: `Deleted cached files for #${roomId}`,
     icon: 'i-heroicons-trash',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
 }
 
 async function handlePurgeRoom(roomId: string) {
   await Promise.all([
     deleteMessagesByRoom(roomId),
-    deleteFilesByRoom(roomId)
-  ])
-  setRoomWipeCutoff(roomId)
-  savedRooms.value = p2pManager.leaveRoom(roomId)
+    deleteFilesByRoom(roomId),
+  ]);
+  setRoomWipeCutoff(roomId);
+  savedRooms.value = p2pManager.leaveRoom(roomId);
   if (import.meta.client) {
-    localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({ roomId, at: Date.now() }))
+    localStorage.setItem('p2p_vault_cleared_room', JSON.stringify({
+      roomId,
+      at: Date.now(),
+    }));
   }
-  await refreshStorageData()
+  await refreshStorageData();
   toast.add({
     title: `Purged #${roomId}`,
     description: 'Disconnected and removed saved room entry, messages, and cached files.',
     icon: 'i-heroicons-check-circle',
-    color: 'success'
-  })
+    color: 'success',
+  });
 }
 
 async function handlePruneOrphans() {
-  const removed = await pruneOrphanedFiles()
-  await refreshStorageData()
+  const removed = await pruneOrphanedFiles();
+  await refreshStorageData();
   toast.add({
-    title: removed > 0 ? `Freed ${removed} orphaned file(s)` : 'No orphaned files found',
+    title: removed > 0
+      ? `Freed ${removed} orphaned file(s)`
+      : 'No orphaned files found',
     icon: 'i-heroicons-sparkles',
-    color: removed > 0 ? 'success' : 'neutral'
-  })
+    color: removed > 0
+      ? 'success'
+      : 'neutral',
+  });
 }
 
 function handleExportVaultJson() {
@@ -159,33 +170,35 @@ function handleExportVaultJson() {
     exportedAt: new Date().toISOString(),
     profile: currentUser.value,
     savedRooms: savedRooms.value,
-    messages: storedMessages.value
-  }
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `vault-backup-${currentUser.value.username}-${Date.now()}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+    messages: storedMessages.value,
+  };
+  const blob = new Blob([
+    JSON.stringify(payload, null, 2),
+  ], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `vault-backup-${currentUser.value.username}-${Date.now()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 async function handleConfirmFullReset() {
-  await clearAllVaultData()
-  setGlobalWipeCutoff()
-  p2pManager.clearAllMessagesInMemory()
+  await clearAllVaultData();
+  setGlobalWipeCutoff();
+  p2pManager.clearAllMessagesInMemory();
   if (import.meta.client) {
-    localStorage.setItem('p2p_vault_wiped_at', String(Date.now()))
+    localStorage.setItem('p2p_vault_wiped_at', String(Date.now()));
   }
-  await refreshStorageData()
+  await refreshStorageData();
   toast.add({
     title: 'Local vault wiped',
     description: 'All stored messages and cached files have been permanently deleted.',
     icon: 'i-heroicons-trash',
-    color: 'error'
-  })
+    color: 'error',
+  });
 }
 </script>
 

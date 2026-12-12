@@ -1,138 +1,140 @@
 <!-- app/components/room/RoomComposer.vue -->
 <script setup lang="ts">
-import { useDropZone, useFileDialog, useThrottleFn, useTimeoutFn } from '@vueuse/core'
-import type { ReplyTarget } from '~/types/chat'
-import { formatBytes, getFileIcon } from '~/utils/file'
+import { useDropZone, useFileDialog, useThrottleFn, useTimeoutFn } from '@vueuse/core';
+
+import { formatBytes, getFileIcon } from '~/utils/file';
+
+import type { ReplyTarget } from '~/types/chat';
 
 const props = defineProps<{
-  roomSlug: string
-  activeDmUsername?: string
-  replyingTo: ReplyTarget | null
-  typingUsernames: string[]
-}>()
+  roomSlug: string;
+  activeDmUsername?: string;
+  replyingTo: ReplyTarget | null;
+  typingUsernames: string[];
+}>();
 
 const emit = defineEmits<{
-  (e: 'send-text', content: string): Promise<void> | void
-  (e: 'send-files', payload: { files: File[], caption: string, isFolder: boolean }): Promise<void> | void
-  (e: 'cancel-reply'): void
-  (e: 'typing', isTyping: boolean): void
-}>()
+  (e: 'send-text', content: string): Promise<void> | void;
+  (e: 'sendFiles', payload: { files: File[]; caption: string; isFolder: boolean }): Promise<void> | void;
+  (e: 'cancel-reply'): void;
+  (e: 'typing', isTyping: boolean): void;
+}>();
 
-const dropZoneRef = ref<HTMLElement | null>(null)
-const textInput = ref('')
-const folderInput = ref<HTMLInputElement | null>(null)
-const stagedFiles = ref<File[]>([])
-const isFolderUpload = ref(false)
-const isSending = ref(false)
-const isTypingActive = ref(false)
+const dropZoneRef = ref<HTMLElement | null>(null);
+const textInput = ref('');
+const folderInput = ref<HTMLInputElement | null>(null);
+const stagedFiles = ref<File[]>([]);
+const isFolderUpload = ref(false);
+const isSending = ref(false);
+const isTypingActive = ref(false);
 
 function appendIncomingFiles(rawFiles: File[]) {
   if (rawFiles.length === 0)
-    return
-  isFolderUpload.value = rawFiles.some(f => Boolean(f.webkitRelativePath && f.webkitRelativePath.includes('/')))
-  stagedFiles.value.push(...rawFiles)
+    return;
+  isFolderUpload.value = rawFiles.some(f => Boolean(f.webkitRelativePath && f.webkitRelativePath.includes('/')));
+  stagedFiles.value.push(...rawFiles);
 }
 
 const { open: openFilePicker, onChange: onFilesSelected, reset: resetFilePicker } = useFileDialog({
-  multiple: true
-})
+  multiple: true,
+});
 
 onFilesSelected((files) => {
   if (files) {
-    appendIncomingFiles(Array.from(files))
-    resetFilePicker()
+    appendIncomingFiles(Array.from(files));
+    resetFilePicker();
   }
-})
+});
 
 const { isOverDropZone } = useDropZone(dropZoneRef, {
   onDrop(files) {
     if (files)
-      appendIncomingFiles(files)
-  }
-})
+      appendIncomingFiles(files);
+  },
+});
 
 const typingIndicatorText = computed(() => {
   if (props.typingUsernames.length === 0)
-    return ''
+    return '';
   if (props.typingUsernames.length === 1)
-    return `${props.typingUsernames[0]} is typing`
+    return `${props.typingUsernames[0]} is typing`;
   if (props.typingUsernames.length === 2)
-    return `${props.typingUsernames[0]} and ${props.typingUsernames[1]} are typing`
-  return `${props.typingUsernames.length} people are typing`
-})
+    return `${props.typingUsernames[0]} and ${props.typingUsernames[1]} are typing`;
+  return `${props.typingUsernames.length} people are typing`;
+});
 
 const { start: scheduleStopTyping, stop: cancelStopTyping } = useTimeoutFn(() => {
-  stopTyping()
-}, 2200, { immediate: false })
+  stopTyping();
+}, 2200, { immediate: false });
 
 const emitTypingTrueThrottled = useThrottleFn(() => {
-  isTypingActive.value = true
-  emit('typing', true)
-}, 1500, true, false)
+  isTypingActive.value = true;
+  emit('typing', true);
+}, 1500, true, false);
 
 function stopTyping() {
-  cancelStopTyping()
+  cancelStopTyping();
   if (isTypingActive.value) {
-    isTypingActive.value = false
-    emit('typing', false)
+    isTypingActive.value = false;
+    emit('typing', false);
   }
 }
 
 function handleComposerInput() {
   if (!textInput.value.trim()) {
-    stopTyping()
-    return
+    stopTyping();
+    return;
   }
 
-  emitTypingTrueThrottled()
-  scheduleStopTyping()
+  emitTypingTrueThrottled();
+  scheduleStopTyping();
 }
 
 function handleFolderChange(event: Event) {
-  const target = event.target as HTMLInputElement
+  const target = event.target as HTMLInputElement;
   if (target.files) {
-    appendIncomingFiles(Array.from(target.files))
-    target.value = ''
+    appendIncomingFiles(Array.from(target.files));
+    target.value = '';
   }
 }
 
 function removeStagedFile(index: number) {
-  stagedFiles.value.splice(index, 1)
+  stagedFiles.value.splice(index, 1);
   if (stagedFiles.value.length === 0) {
-    isFolderUpload.value = false
+    isFolderUpload.value = false;
   }
 }
 
 function clearStagedFiles() {
-  stagedFiles.value = []
-  isFolderUpload.value = false
+  stagedFiles.value = [];
+  isFolderUpload.value = false;
 }
 
 async function handleComposerSubmit() {
   if (isSending.value)
-    return
+    return;
 
-  const caption = textInput.value.trim()
-  const hasFiles = stagedFiles.value.length > 0
+  const caption = textInput.value.trim();
+  const hasFiles = stagedFiles.value.length > 0;
 
   if (!hasFiles && !caption)
-    return
+    return;
 
-  stopTyping()
+  stopTyping();
 
-  isSending.value = true
+  isSending.value = true;
   try {
     if (hasFiles) {
-      const filesToSend = [...stagedFiles.value]
-      const folderFlag = isFolderUpload.value
-      clearStagedFiles()
-      await emit('send-files', { files: filesToSend, caption, isFolder: folderFlag })
+      const filesToSend = [...stagedFiles.value];
+      const folderFlag = isFolderUpload.value;
+      clearStagedFiles();
+      await emit('sendFiles', { files: filesToSend, caption, isFolder: folderFlag });
     } else {
-      await emit('send-text', caption)
+      await emit('send-text', caption);
     }
-    textInput.value = ''
+    textInput.value = '';
   } finally {
-    isSending.value = false
+    isSending.value = false;
   }
 }
 </script>

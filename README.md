@@ -2,7 +2,7 @@
 
 **Direct Browser-to-Browser End-to-End Encrypted Chat & File Sharing.**
 
-CipherShare is a zero-cloud, peer-to-peer workspace built with **Nuxt 4**, **Nuxt UI**, **Bun**, and **WebRTC**. Messages, direct messages, files, and entire directory trees are encrypted directly in your browser using **ECDH + AES-256-GCM** and streamed straight between connected peers—never stored on a central server.
+CipherShare is a zero-cloud, peer-to-peer workspace built with **Nuxt 4**, **Nuxt UI**, **Bun**, and **WebRTC**. Messages, direct messages, files, and entire directory trees are encrypted directly in your browser using **ECDH + AES-256-GCM** and streamed straight between connected peers-never stored on a central server.
 
 ---
 
@@ -78,3 +78,4 @@ CipherShare is a zero-cloud, peer-to-peer workspace built with **Nuxt 4**, **Nux
     │   └── turn.get.ts                  # STUN/TURN ICE server configuration endpoint
     └── routes/
         └── ws.ts                        # Multiplexed WebSocket signaling & room moderation relay
+```

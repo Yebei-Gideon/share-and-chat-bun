@@ -1,137 +1,143 @@
 <!-- app/layouts/room.vue -->
 <script setup lang="ts">
-import type { CommandPaletteGroup, ContextMenuItem } from '@nuxt/ui'
-import { useClipboard, useEventListener } from '@vueuse/core'
-import type { ChatMessage, SavedRoom, User } from '~/types/chat'
-import { formatBytes } from '~/utils/file'
+import { useClipboard, useEventListener } from '@vueuse/core';
+
+import { formatBytes } from '~/utils/file';
 import {
   getOrCreateUserProfile,
   getSavedRooms,
   getStorageUsage,
-  upsertSavedRoom
-} from '~/utils/storage'
+  upsertSavedRoom,
+} from '~/utils/storage';
 
-const route = useRoute()
-const router = useRouter()
-const toast = useToast()
-const requestUrl = useRequestURL()
-const { copy } = useClipboard()
-const p2pManager = useP2PManager()
-const { isChannelMuted, toggleChannelMuted } = useNotificationPrefs()
+import type { CommandPaletteGroup, ContextMenuItem } from '@nuxt/ui';
+import type { ChatMessage, SavedRoom, User } from '~/types/chat';
+
+const route = useRoute();
+const router = useRouter();
+const toast = useToast();
+const requestUrl = useRequestURL();
+const { copy } = useClipboard();
+const p2pManager = useP2PManager();
+const { isChannelMuted, toggleChannelMuted } = useNotificationPrefs();
 
 const currentUser = useState<User>('p2p_user', () => ({
   id: '',
   username: 'Guest',
   avatarColor: 'primary',
-  avatarUrl: ''
-}))
-const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => [])
-const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
+  avatarUrl: '',
+}));
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => []);
+const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }));
 
-const activeRoomPeers = useState<User[]>('p2p_active_peers', () => [])
-const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => [])
-const requestedDmPeerId = useState<string | null>('p2p_requested_dm_peer_id', () => null)
+const activeRoomPeers = useState<User[]>('p2p_active_peers', () => []);
+const activeRoomMessages = useState<ChatMessage[]>('p2p_active_messages', () => []);
+const requestedDmPeerId = useState<string | null>('p2p_requested_dm_peer_id', () => null);
 
-const isCreateModalOpen = ref(false)
-const sidebarFilter = ref('')
+const isCreateModalOpen = ref(false);
+const sidebarFilter = ref('');
 
-const newRoomName = ref('')
-const newRoomAccessMode = ref<'approval' | 'open'>('approval')
+const newRoomName = ref('');
+const newRoomAccessMode = ref<'approval' | 'open'>('approval');
 
 async function refreshVaultStats() {
-  vaultStats.value = await getStorageUsage()
+  vaultStats.value = await getStorageUsage();
 }
 
 useEventListener(window, 'storage', (event: StorageEvent) => {
   if (event.key === 'p2p_e2ee_profile' && event.newValue) {
     try {
-      currentUser.value = JSON.parse(event.newValue) as User
+      currentUser.value = JSON.parse(event.newValue) as User;
     } catch {}
   } else if (event.key === 'p2p_saved_rooms') {
-    savedRooms.value = getSavedRooms()
+    savedRooms.value = getSavedRooms();
   }
-})
+});
 
 onMounted(async () => {
-  currentUser.value = getOrCreateUserProfile()
-  savedRooms.value = getSavedRooms()
-  p2pManager.connectAllSavedRooms()
-  await refreshVaultStats()
-})
+  currentUser.value = getOrCreateUserProfile();
+  savedRooms.value = getSavedRooms();
+  p2pManager.connectAllSavedRooms();
+  await refreshVaultStats();
+});
 
-const activeRoomSlug = computed(() => String(route.params.id || ''))
+const activeRoomSlug = computed(() => String(route.params.id || ''));
 
 const filteredSavedRooms = computed(() => {
-  const q = sidebarFilter.value.trim().toLowerCase()
+  const q = sidebarFilter.value.trim().toLowerCase();
   if (!q)
-    return savedRooms.value
-  return savedRooms.value.filter(r => r.name.toLowerCase().includes(q))
-})
+    return savedRooms.value;
+  return savedRooms.value.filter(r => r.name.toLowerCase().includes(q));
+});
 
 function handleToggleChannelMute(room: SavedRoom) {
-  const nextMuted = toggleChannelMuted(room.id)
+  const nextMuted = toggleChannelMuted(room.id);
   toast.add({
-    title: nextMuted ? `Muted #${room.name}` : `Unmuted #${room.name}`,
+    title: nextMuted
+      ? `Muted #${room.name}`
+      : `Unmuted #${room.name}`,
     description: nextMuted
       ? 'You will not receive sound chimes or popups for this channel.'
       : 'Notifications enabled for @mentions and replies in this channel.',
     icon: nextMuted ? 'i-heroicons-bell-slash' : 'i-heroicons-bell',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
 }
 
 function handleLeaveSpecificRoom(roomId: string) {
-  savedRooms.value = p2pManager.leaveRoom(roomId)
+  savedRooms.value = p2pManager.leaveRoom(roomId);
   toast.add({
     title: `Left #${roomId}`,
     description: 'Disconnected from room.',
     icon: 'i-heroicons-arrow-right-on-rectangle',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
   if (activeRoomSlug.value === roomId) {
-    const fallback = savedRooms.value[0]
-    router.push(fallback ? `/room/${fallback.id}` : '/')
+    const fallback = savedRooms.value[0];
+    router.push(fallback
+      ? `/room/${fallback.id}`
+      : '/');
   }
 }
 
 function getChannelContextMenuItems(room: SavedRoom): ContextMenuItem[][] {
-  const muted = isChannelMuted(room.id)
+  const muted = isChannelMuted(room.id);
   return [
     [
       {
         label: `Open #${room.name}`,
         icon: 'i-heroicons-arrow-top-right-on-square',
-        onSelect: () => router.push(`/room/${room.id}`)
+        onSelect: () => router.push(`/room/${room.id}`),
       },
       {
         label: muted ? 'Unmute Notifications' : 'Mute Notifications',
         icon: muted ? 'i-heroicons-bell' : 'i-heroicons-bell-slash',
-        onSelect: () => handleToggleChannelMute(room)
+        onSelect: () => handleToggleChannelMute(room),
       },
       {
         label: 'Copy Invite Link',
         icon: 'i-heroicons-link',
         onSelect: async () => {
-          const url = `${requestUrl.origin}/room/${room.id}`
-          await copy(url)
+          const url = `${requestUrl.origin}/room/${room.id}`;
+          await copy(url);
           toast.add({
             title: 'Invite link copied',
             description: url,
             icon: 'i-heroicons-clipboard-document-check',
-            color: 'primary'
-          })
-        }
-      }
+            color: 'primary',
+          });
+        },
+      },
     ],
     [
       {
         label: `Leave #${room.name}`,
         icon: 'i-heroicons-arrow-right-on-rectangle',
         color: 'error',
-        onSelect: () => handleLeaveSpecificRoom(room.id)
-      }
-    ]
-  ]
+        onSelect: () => handleLeaveSpecificRoom(room.id),
+      },
+    ],
+  ];
 }
 
 const searchGroups = computed<CommandPaletteGroup[]>(() => {
@@ -144,12 +150,16 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
         label: `#${room.name}`,
         suffix: isChannelMuted(room.id)
           ? 'Muted'
-          : (p2pManager.roomStates.value[room.id]?.admissionState === 'admitted' ? 'Connected' : 'Saved'),
-        icon: room.accessMode === 'approval' ? 'i-heroicons-lock-closed' : 'i-heroicons-hashtag',
-        onSelect: () => router.push(`/room/${room.id}`)
-      }))
-    }
-  ]
+          : (p2pManager.roomStates.value[room.id]?.admissionState === 'admitted'
+              ? 'Connected'
+              : 'Saved'),
+        icon: room.accessMode === 'approval'
+          ? 'i-heroicons-lock-closed'
+          : 'i-heroicons-hashtag',
+        onSelect: () => router.push(`/room/${room.id}`),
+      })),
+    },
+  ];
 
   if (activeRoomPeers.value.length > 0) {
     groups.push({
@@ -162,8 +172,8 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
           suffix: 'All Users',
           icon: 'i-heroicons-users',
           onSelect: () => {
-            requestedDmPeerId.value = '__ROOM__'
-          }
+            requestedDmPeerId.value = '__ROOM__';
+          },
         },
         ...activeRoomPeers.value.map(peer => ({
           id: `peer-${peer.id}`,
@@ -171,14 +181,14 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
           suffix: 'Direct Message',
           avatar: { src: peer.avatarUrl, alt: peer.username },
           onSelect: () => {
-            requestedDmPeerId.value = peer.id
-          }
-        }))
-      ]
-    })
+            requestedDmPeerId.value = peer.id;
+          },
+        })),
+      ],
+    });
   }
 
-  const searchableMsgs = activeRoomMessages.value.filter(m => !m.isDeleted).slice(-40).reverse()
+  const searchableMsgs = activeRoomMessages.value.filter(m => !m.isDeleted).slice(-40).reverse();
   if (searchableMsgs.length > 0) {
     groups.push({
       id: 'messages',
@@ -189,11 +199,11 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
         suffix: `${msg.senderName} • ${new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
         icon: msg.files?.length ? 'i-heroicons-paper-clip' : 'i-heroicons-chat-bubble-left-right',
         onSelect: () => {
-          const el = document.getElementById(`msg-${msg.id}`)
-          el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        }
-      }))
-    })
+          const el = document.getElementById(`msg-${msg.id}`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        },
+      })),
+    });
   }
 
   groups.push({
@@ -204,68 +214,70 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
         id: 'act-new-channel',
         label: 'Create New Channel',
         icon: 'i-heroicons-plus',
-        onSelect: () => { isCreateModalOpen.value = true }
+        onSelect: () => {
+          isCreateModalOpen.value = true;
+        },
       },
       {
         id: 'act-profile',
         label: 'Profile, Notifications & Storage',
         suffix: currentUser.value.username,
         icon: 'i-heroicons-user-circle',
-        onSelect: () => router.push('/profile')
+        onSelect: () => router.push('/profile'),
       },
       {
         id: 'act-vault',
         label: 'Granular Storage Manager',
         suffix: formatBytes(vaultStats.value?.usedBytes ?? 0),
         icon: 'i-heroicons-circle-stack',
-        onSelect: () => router.push('/profile#storage-heading')
+        onSelect: () => router.push('/profile#storage-heading'),
       },
       {
         id: 'act-leave-room',
         label: `Leave #${activeRoomSlug.value}`,
         icon: 'i-heroicons-arrow-right-on-rectangle',
-        onSelect: () => handleLeaveCurrentRoom()
+        onSelect: () => handleLeaveCurrentRoom(),
       },
       {
         id: 'act-lobby',
         label: 'Back to Home',
         icon: 'i-heroicons-home',
-        onSelect: () => router.push('/')
-      }
-    ]
-  })
+        onSelect: () => router.push('/'),
+      },
+    ],
+  });
 
-  return groups
-})
+  return groups;
+});
 
 function handleCreateChannel() {
   const slug = newRoomName.value
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-|-$/g, '')
+    .replace(/^-|-$/g, '');
 
   if (!slug)
-    return
+    return;
 
   savedRooms.value = upsertSavedRoom({
     id: slug,
     name: slug,
     role: 'host',
     accessMode: newRoomAccessMode.value,
-    joinedAt: Date.now()
-  })
+    joinedAt: Date.now(),
+  });
 
-  isCreateModalOpen.value = false
-  newRoomName.value = ''
-  router.push(`/room/${slug}?host=1&mode=${newRoomAccessMode.value}`)
+  isCreateModalOpen.value = false;
+  newRoomName.value = '';
+  router.push(`/room/${slug}?host=1&mode=${newRoomAccessMode.value}`);
 }
 
 function handleLeaveCurrentRoom() {
-  const target = activeRoomSlug.value
+  const target = activeRoomSlug.value;
   if (!target)
-    return
-  handleLeaveSpecificRoom(target)
+    return;
+  handleLeaveSpecificRoom(target);
 }
 </script>
 
@@ -287,7 +299,7 @@ function handleLeaveCurrentRoom() {
       :ui="{
         header: 'border-b border-default px-3 h-14',
         body: 'p-3 gap-4',
-        footer: 'border-t border-default p-3'
+        footer: 'border-t border-default p-3',
       }"
     >
       <template #header="{ collapsed }">
@@ -378,7 +390,7 @@ function handleLeaveCurrentRoom() {
                   activeRoomSlug === room.id
                     ? 'border-primary bg-primary/10 text-highlighted font-bold'
                     : 'border-transparent hover:border-default hover:bg-default text-muted hover:text-highlighted',
-                  collapsed ? 'justify-center px-1.5' : ''
+                  collapsed ? 'justify-center px-1.5' : '',
                 ]"
                 :title="collapsed ? `#${room.name}${isChannelMuted(room.id) ? ' (Muted)' : ''}` : undefined"
               >

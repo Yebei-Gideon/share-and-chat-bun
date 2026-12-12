@@ -1,44 +1,45 @@
+import { encryptJsonPayload } from '~/utils/crypto';
+
+import type { EncryptedDataPayload, PeerSession } from './types';
 // app/composables/p2p/utils.ts
-import type { ChatMessage, FileItem, ReplyTarget } from '~/types/chat'
-import { encryptJsonPayload } from '~/utils/crypto'
-import type { EncryptedDataPayload, PeerSession } from './types'
+import type { ChatMessage, FileItem, ReplyTarget } from '~/types/chat';
 
 export function p2pLog(scope: string, msg: string, data?: unknown) {
   if (data !== undefined) {
-    console.log(`[P2P:${scope}] ${msg}`, data)
+    console.log(`[P2P:${scope}] ${msg}`, data);
   } else {
-    console.log(`[P2P:${scope}] ${msg}`)
+    console.log(`[P2P:${scope}] ${msg}`);
   }
 }
 
 export function normalizeFileItems(files?: FileItem[]): FileItem[] | undefined {
   if (!files)
-    return undefined
+    return undefined;
 
   return files.map(f => ({
     id: String(f.id),
     name: String(f.name),
     relativePath: String(f.relativePath ?? f.name),
     size: Number(f.size),
-    type: String(f.type)
-  }))
+    type: String(f.type),
+  }));
 }
 
 export function normalizeReplyTarget(replyTo?: ReplyTarget | null): ReplyTarget | null {
   if (!replyTo)
-    return null
+    return null;
 
   return {
     id: String(replyTo.id),
     senderName: String(replyTo.senderName),
-    content: String(replyTo.content)
-  }
+    content: String(replyTo.content),
+  };
 }
 
 export function sanitizeIncomingMessage(
   raw: ChatMessage,
   context: string,
-  myUserId: string
+  myUserId: string,
 ): ChatMessage {
   return {
     id: String(raw.id),
@@ -55,34 +56,34 @@ export function sanitizeIncomingMessage(
     timestamp: String(raw.timestamp),
     isMe: String(raw.senderId) === myUserId,
     isDeleted: Boolean(raw.isDeleted),
-    encrypted: true
-  }
+    encrypted: true,
+  };
 }
 
 export async function sendEncryptedToSession(
   session: PeerSession,
-  payload: EncryptedDataPayload
+  payload: EncryptedDataPayload,
 ) {
   if (!session.dc || session.dc.readyState !== 'open' || !session.aesKey)
-    return
+    return;
 
-  const encrypted = await encryptJsonPayload(session.aesKey, payload)
-  session.dc.send(JSON.stringify({ e2ee: true, ...encrypted }))
+  const encrypted = await encryptJsonPayload(session.aesKey, payload);
+  session.dc.send(JSON.stringify({ e2ee: true, ...encrypted }));
 }
 
 export async function broadcastEncrypted(
   peers: Map<string, PeerSession>,
   payload: EncryptedDataPayload,
-  targetPeerId?: string
+  targetPeerId?: string,
 ) {
   if (targetPeerId) {
-    const target = peers.get(targetPeerId)
+    const target = peers.get(targetPeerId);
     if (target)
-      await sendEncryptedToSession(target, payload)
-    return
+      await sendEncryptedToSession(target, payload);
+    return;
   }
 
   for (const session of peers.values()) {
-    await sendEncryptedToSession(session, payload)
+    await sendEncryptedToSession(session, payload);
   }
 }

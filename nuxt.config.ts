@@ -1,25 +1,25 @@
 // nuxt.config.ts
-const siteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'https://share-and-chat.onrender.com'
-const siteTitle = 'CipherShare — Direct P2P End-to-End Encrypted Chat & File Sharing'
-const siteDescription = 'Zero-storage, browser-to-browser AES-256-GCM encrypted chat and direct file/folder transfers over WebRTC. No cloud uploads, no accounts, instant private rooms.'
+const siteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'https://share-and-chat.onrender.com';
+const siteTitle = 'CipherShare - Direct P2P End-to-End Encrypted Chat & File Sharing';
+const siteDescription = 'Zero-storage, browser-to-browser AES-256-GCM encrypted chat and direct file/folder transfers over WebRTC. No cloud uploads, no accounts, instant private rooms.';
 
 export default defineNuxtConfig({
   modules: [
     '@nuxt/eslint',
     '@nuxt/ui',
-    '@vueuse/nuxt/module'
+    '@vueuse/nuxt/module',
   ],
 
   ssr: false,
 
   devtools: {
-    enabled: true
+    enabled: true,
   },
 
   app: {
     head: {
       htmlAttrs: {
-        lang: 'en'
+        lang: 'en',
       },
       title: siteTitle,
       titleTemplate: '%s | CipherShare',
@@ -47,13 +47,13 @@ export default defineNuxtConfig({
         { property: 'og:image', content: `${siteUrl}/icons/favicon-512x512.png` },
         { property: 'og:image:width', content: '512' },
         { property: 'og:image:height', content: '512' },
-        { property: 'og:image:alt', content: 'CipherShare — Direct P2P E2EE File & Chat' },
+        { property: 'og:image:alt', content: 'CipherShare - Direct P2P E2EE File & Chat' },
 
         // Twitter Card
         { name: 'twitter:card', content: 'summary' },
         { name: 'twitter:title', content: siteTitle },
         { name: 'twitter:description', content: siteDescription },
-        { name: 'twitter:image', content: `${siteUrl}/icons/favicon-512x512.png` }
+        { name: 'twitter:image', content: `${siteUrl}/icons/favicon-512x512.png` },
       ],
       link: [
         { rel: 'canonical', href: siteUrl },
@@ -67,15 +67,35 @@ export default defineNuxtConfig({
         { rel: 'apple-touch-icon', sizes: '152x152', href: '/icons/favicon-152x152.png' },
         { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/favicon-180x180.png' },
         { rel: 'icon', type: 'image/svg+xml', href: '/icons/favicon.svg' },
-        { rel: 'icon', type: 'image/png', sizes: '16x16', href: '/icons/favicon-16x16.png' },
-        { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/icons/favicon-32x32.png' },
-        { rel: 'icon', type: 'image/png', sizes: '96x96', href: '/icons/favicon-96x96.png' },
-        { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/icons/favicon-192x192.png' },
+        {
+          rel: 'icon',
+          type: 'image/png',
+          sizes: '16x16',
+          href: '/icons/favicon-16x16.png',
+        },
+        {
+          rel: 'icon',
+          type: 'image/png',
+          sizes: '32x32',
+          href: '/icons/favicon-32x32.png',
+        },
+        {
+          rel: 'icon',
+          type: 'image/png',
+          sizes: '96x96',
+          href: '/icons/favicon-96x96.png',
+        },
+        {
+          rel: 'icon',
+          type: 'image/png',
+          sizes: '192x192',
+          href: '/icons/favicon-192x192.png',
+        },
         { rel: 'shortcut icon', type: 'image/x-icon', href: '/icons/favicon.ico' },
         { rel: 'icon', type: 'image/x-icon', href: '/icons/favicon.ico' },
-        { rel: 'manifest', href: '/icons/manifest.json' }
-      ]
-    }
+        { rel: 'manifest', href: '/icons/manifest.json' },
+      ],
+    },
   },
 
   css: ['~/assets/css/main.css'],
@@ -85,9 +105,9 @@ export default defineNuxtConfig({
       rules: {
         'no-unknown-classes': 'error',
         'no-conflicting-classes': 'error',
-        'no-palette-colors': 'error'
-      }
-    }
+        'no-palette-colors': 'error',
+      },
+    },
   },
 
   runtimeConfig: {
@@ -96,8 +116,8 @@ export default defineNuxtConfig({
     turnCredential: '',
     public: {
       siteUrl,
-      signalingUrl: process.env.NUXT_PUBLIC_SIGNALING_URL || ''
-    }
+      signalingUrl: process.env.NUXT_PUBLIC_SIGNALING_URL || '',
+    },
   },
 
   compatibilityDate: '2026-06-30',
@@ -105,13 +125,13 @@ export default defineNuxtConfig({
   nitro: {
     preset: 'bun',
     experimental: {
-      websocket: true
-    }
+      websocket: true,
+    },
   },
 
   typescript: {
     strict: true,
-    typeCheck: true
+    typeCheck: true,
   },
 
   eslint: {
@@ -119,8 +139,8 @@ export default defineNuxtConfig({
       standalone: false,
       stylistic: {
         commaDangle: 'never',
-        braceStyle: '1tbs'
-      }
-    }
-  }
-})
+        braceStyle: '1tbs',
+      },
+    },
+  },
+});

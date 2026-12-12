@@ -1,69 +1,70 @@
 <!-- app/app.vue -->
 <script setup lang="ts">
-import { useEventListener, useSessionStorage } from '@vueuse/core'
-import type { SavedRoom, User } from '~/types/chat'
-import { unlockNotificationAudio } from '~/utils/notifications'
-import { getOrCreateUserProfile, getSavedRooms } from '~/utils/storage'
+import { useEventListener, useSessionStorage } from '@vueuse/core';
 
-const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
-const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms())
-const p2pManager = useP2PManager()
+import { unlockNotificationAudio } from '~/utils/notifications';
+import { getOrCreateUserProfile, getSavedRooms } from '~/utils/storage';
 
-const { permission, isSupported, ensurePermissions } = useNotificationPrefs()
-const promptDismissed = useSessionStorage('p2p_notif_prompt_dismissed', false)
+import type { SavedRoom, User } from '~/types/chat';
+
+const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile());
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms());
+const p2pManager = useP2PManager();
+
+const { permission, isSupported, ensurePermissions } = useNotificationPrefs();
+const promptDismissed = useSessionStorage('p2p_notif_prompt_dismissed', false);
 
 const showPermissionCard = computed(() =>
-  isSupported.value && permission.value === 'prompt' && !promptDismissed.value
-)
+  isSupported.value && permission.value === 'prompt' && !promptDismissed.value);
 
 async function triggerNativePermissionPrompt() {
-  unlockNotificationAudio()
-  await ensurePermissions()
+  unlockNotificationAudio();
+  await ensurePermissions();
 }
 
 if (import.meta.client) {
   useEventListener(window, 'pointerdown', () => {
     if (permission.value === 'prompt') {
-      void triggerNativePermissionPrompt()
+      void triggerNativePermissionPrompt();
     }
-  }, { capture: true, once: true })
+  }, { capture: true, once: true });
 
   useEventListener(window, 'keydown', () => {
     if (permission.value === 'prompt') {
-      void triggerNativePermissionPrompt()
+      void triggerNativePermissionPrompt();
     }
-  }, { capture: true, once: true })
+  }, { capture: true, once: true });
 
   useEventListener(window, 'storage', (event: StorageEvent) => {
     if (event.key === 'p2p_e2ee_profile' && event.newValue) {
       try {
-        currentUser.value = JSON.parse(event.newValue) as User
+        currentUser.value = JSON.parse(event.newValue) as User;
       } catch {}
     } else if (event.key === 'p2p_saved_rooms') {
-      savedRooms.value = getSavedRooms()
-      p2pManager.connectAllSavedRooms()
+      savedRooms.value = getSavedRooms();
+      p2pManager.connectAllSavedRooms();
     } else if (event.key === 'p2p_vault_wiped_at') {
-      p2pManager.clearAllMessagesInMemory()
+      p2pManager.clearAllMessagesInMemory();
     } else if (event.key === 'p2p_vault_cleared_room' && event.newValue) {
       try {
-        const payload = JSON.parse(event.newValue) as { roomId?: string }
+        const payload = JSON.parse(event.newValue) as { roomId?: string };
         if (payload.roomId) {
-          p2pManager.clearRoomMessagesInMemory(payload.roomId)
+          p2pManager.clearRoomMessagesInMemory(payload.roomId);
         }
       } catch {}
     }
-  })
+  });
 }
 
 onMounted(async () => {
-  currentUser.value = getOrCreateUserProfile()
-  savedRooms.value = getSavedRooms()
-  p2pManager.connectAllSavedRooms()
+  currentUser.value = getOrCreateUserProfile();
+  savedRooms.value = getSavedRooms();
+  p2pManager.connectAllSavedRooms();
 
   if (showPermissionCard.value) {
-    await triggerNativePermissionPrompt()
+    await triggerNativePermissionPrompt();
   }
-})
+});
 </script>
 
 <template>

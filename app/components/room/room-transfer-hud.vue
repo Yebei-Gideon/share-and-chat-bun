@@ -1,13 +1,14 @@
 <!-- app/components/room/RoomTransferHud.vue -->
 <script setup lang="ts">
-import type { ActiveTransfer } from '~/types/chat'
-import { formatBytes } from '~/utils/file'
+import { formatBytes } from '~/utils/file';
+
+import type { ActiveTransfer } from '~/types/chat';
 
 const props = defineProps<{
-  transfers: Record<string, ActiveTransfer>
-}>()
+  transfers: Record<string, ActiveTransfer>;
+}>();
 
-const transferList = computed(() => Object.values(props.transfers))
+const transferList = computed(() => Object.values(props.transfers));
 </script>
 
 <template>

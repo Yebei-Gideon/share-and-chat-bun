@@ -1,15 +1,15 @@
 <!-- app/components/room/RoomGateState.vue -->
 <script setup lang="ts">
-import { useClipboard } from '@vueuse/core'
+import { useClipboard } from '@vueuse/core';
 
 const props = defineProps<{
-  state: 'connecting' | 'waiting-approval' | 'denied' | 'kicked'
-  roomSlug: string
-  localFingerprint: string
-  denialReason: string
-}>()
+  state: 'connecting' | 'waiting-approval' | 'denied' | 'kicked';
+  roomSlug: string;
+  localFingerprint: string;
+  denialReason: string;
+}>();
 
-const { copy, copied } = useClipboard()
+const { copy, copied } = useClipboard();
 </script>
 
 <template>

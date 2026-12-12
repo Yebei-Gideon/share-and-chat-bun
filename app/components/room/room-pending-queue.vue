@@ -1,15 +1,15 @@
 <!-- app/components/room/RoomPendingQueue.vue -->
 <script setup lang="ts">
-import type { User } from '~/types/chat'
+import type { User } from '~/types/chat';
 
 defineProps<{
-  pendingKnocks: User[]
-}>()
+  pendingKnocks: User[];
+}>();
 
 const emit = defineEmits<{
-  (e: 'approve', userId: string): void
-  (e: 'deny', userId: string): void
-}>()
+  (e: 'approve', userId: string): void;
+  (e: 'deny', userId: string): void;
+}>();
 </script>
 
 <template>

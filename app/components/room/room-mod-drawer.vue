@@ -1,23 +1,23 @@
 <!-- app/components/room/RoomModDrawer.vue -->
 <script setup lang="ts">
-import type { User } from '~/types/chat'
-
-const open = defineModel<boolean>('open', { default: false })
+import type { User } from '~/types/chat';
 
 defineProps<{
-  roomLocked: boolean
-  roomAccessMode: 'open' | 'approval'
-  pendingKnocks: User[]
-  connectedPeers: User[]
-}>()
+  roomLocked: boolean;
+  roomAccessMode: 'open' | 'approval';
+  pendingKnocks: User[];
+  connectedPeers: User[];
+}>();
 
 const emit = defineEmits<{
-  (e: 'toggle-lock'): void
-  (e: 'set-access-mode', mode: 'open' | 'approval'): void
-  (e: 'approve-peer', userId: string): void
-  (e: 'deny-peer', userId: string): void
-  (e: 'kick-peer', userId: string): void
-}>()
+  (e: 'toggle-lock'): void;
+  (e: 'set-access-mode', mode: 'open' | 'approval'): void;
+  (e: 'approve-peer', userId: string): void;
+  (e: 'deny-peer', userId: string): void;
+  (e: 'kick-peer', userId: string): void;
+}>();
+
+const open = defineModel<boolean>('open', { default: false });
 </script>
 
 <template>

@@ -1,143 +1,147 @@
 <!-- app/components/room/RoomMessageList.vue -->
 <script setup lang="ts">
-import type { ContextMenuItem, DropdownMenuItem } from '@nuxt/ui'
-import { useClipboard, useTimeoutFn, useVibrate } from '@vueuse/core'
-import type { ChatMessage, FileItem, ReplyTarget, User } from '~/types/chat'
-import { formatMessageTimestamp } from '~/utils/chat'
+import { useClipboard, useTimeoutFn, useVibrate } from '@vueuse/core';
+
+import { formatMessageTimestamp } from '~/utils/chat';
 import {
   downloadFileFromIDB,
   downloadFolderAsZipFromIDB,
   formatBytes,
-  getFileIcon
-} from '~/utils/file'
-import { evaluateMessageNotification } from '~/utils/notifications'
+  getFileIcon,
+} from '~/utils/file';
+import { evaluateMessageNotification } from '~/utils/notifications';
+
+import type { ContextMenuItem, DropdownMenuItem } from '@nuxt/ui';
+import type { ChatMessage, FileItem, ReplyTarget, User } from '~/types/chat';
 
 const props = defineProps<{
-  messages: ChatMessage[]
-  currentUser: User
-  roomSlug: string
-  activeDmPeer: User | null
-  typingUsernames?: string[]
-}>()
+  messages: ChatMessage[];
+  currentUser: User;
+  roomSlug: string;
+  activeDmPeer: User | null;
+  typingUsernames?: string[];
+}>();
 
 const emit = defineEmits<{
-  (e: 'reply', target: ReplyTarget): void
-  (e: 'delete', messageId: string): void
-  (e: 'dm-user', userId: string): void
-}>()
+  (e: 'reply', target: ReplyTarget): void;
+  (e: 'delete', messageId: string): void;
+  (e: 'dm-user', userId: string): void;
+}>();
 
-const toast = useToast()
-const { copy } = useClipboard()
-const { vibrate } = useVibrate({ pattern: [25] })
+const toast = useToast();
+const { copy } = useClipboard();
+const { vibrate } = useVibrate({
+  pattern: [25],
+});
 
-const messagesContainerRef = ref<HTMLElement | null>(null)
-const downloadingFileId = ref<string | null>(null)
-const zippingMessageId = ref<string | null>(null)
-const highlightedMessageId = ref<string | null>(null)
-const activeDropdownMessageId = ref<string | null>(null)
+const messagesContainerRef = ref<HTMLElement | null>(null);
+const downloadingFileId = ref<string | null>(null);
+const zippingMessageId = ref<string | null>(null);
+const highlightedMessageId = ref<string | null>(null);
+const activeDropdownMessageId = ref<string | null>(null);
 
 const { start: startHighlightTimer } = useTimeoutFn(() => {
-  highlightedMessageId.value = null
-}, 1600, { immediate: false })
+  highlightedMessageId.value = null;
+}, 1600, { immediate: false });
 
 // Touch long-press state
-const touchSheetMessage = ref<ChatMessage | null>(null)
-const pendingLongPressMsg = ref<ChatMessage | null>(null)
-let touchStartPos = { x: 0, y: 0 }
+const touchSheetMessage = ref<ChatMessage | null>(null);
+const pendingLongPressMsg = ref<ChatMessage | null>(null);
+let touchStartPos = { x: 0, y: 0 };
 
 const { start: startLongPress, stop: cancelLongPress } = useTimeoutFn(() => {
   if (!pendingLongPressMsg.value)
-    return
-  vibrate()
-  touchSheetMessage.value = pendingLongPressMsg.value
-  pendingLongPressMsg.value = null
-}, 450, { immediate: false })
+    return;
+  vibrate();
+  touchSheetMessage.value = pendingLongPressMsg.value;
+  pendingLongPressMsg.value = null;
+}, 450, { immediate: false });
 
 watch(
   () => [props.messages.length, props.typingUsernames?.length ?? 0],
   async () => {
-    await nextTick()
+    await nextTick();
     if (messagesContainerRef.value) {
-      messagesContainerRef.value.scrollTop = messagesContainerRef.value.scrollHeight
+      messagesContainerRef.value.scrollTop = messagesContainerRef.value.scrollHeight;
     }
   },
-  { immediate: true }
-)
+  { immediate: true },
+);
 
 function isMyMessage(msg: ChatMessage): boolean {
-  return msg.senderId === props.currentUser.id
+  return msg.senderId === props.currentUser.id;
 }
 
 function isMessageAlertingMe(msg: ChatMessage): boolean {
   if (isMyMessage(msg) || msg.isDeleted)
-    return false
+    return false;
   const original = msg.replyTo?.id
     ? props.messages.find(m => m.id === msg.replyTo!.id)
-    : undefined
-  const isReplyToMyMessage = original?.senderId === props.currentUser.id
+    : undefined;
+  const isReplyToMyMessage = original?.senderId === props.currentUser.id;
   const match = evaluateMessageNotification(msg, props.currentUser, {
-    isReplyToMyMessage
-  })
-  return match.shouldNotify && match.reason !== 'dm'
+    isReplyToMyMessage,
+  });
+  return match.shouldNotify && match.reason !== 'dm';
 }
 
 interface TextSegment {
-  text: string
-  mentionType: 'self' | 'all' | 'other' | null
+  text: string;
+  mentionType: 'self' | 'all' | 'other' | null;
 }
 
 function parseMentionSegments(content: string): TextSegment[] {
-  const regex = /(@[a-zA-Z0-9_-]+)/g
-  const parts = content.split(regex)
-  const myHandle = `@${props.currentUser.username}`.toLowerCase()
+  const regex = /(@[\w-]+)/g;
+  const parts = content.split(regex);
+  const myHandle = `@${props.currentUser.username}`.toLowerCase();
 
   return parts.filter(Boolean).map((part) => {
     if (!part.startsWith('@')) {
-      return { text: part, mentionType: null }
+      return { text: part, mentionType: null };
     }
-    const lower = part.toLowerCase()
+    const lower = part.toLowerCase();
     if (lower === '@all' || lower === '@everyone') {
-      return { text: part, mentionType: 'all' }
+      return { text: part, mentionType: 'all' };
     }
     if (lower === myHandle) {
-      return { text: part, mentionType: 'self' }
+      return { text: part, mentionType: 'self' };
     }
-    return { text: part, mentionType: 'other' }
-  })
+    return { text: part, mentionType: 'other' };
+  });
 }
 
 async function copyText(text: string, label = 'Copied to clipboard') {
   if (!text)
-    return
-  await copy(text)
+    return;
+  await copy(text);
   toast.add({
     title: label,
     icon: 'i-heroicons-document-duplicate',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
 }
 
 function startReply(msg: ChatMessage) {
   emit('reply', {
     id: msg.id,
     senderName: msg.senderName,
-    content: msg.content
-  })
+    content: msg.content,
+  });
 }
 
 function scrollToMessage(targetId: string) {
-  const el = document.getElementById(`msg-${targetId}`)
+  const el = document.getElementById(`msg-${targetId}`);
   if (!el) {
     toast.add({
       title: 'Original message not in current view',
       icon: 'i-heroicons-information-circle',
-      color: 'neutral'
-    })
-    return
+      color: 'neutral',
+    });
+    return;
   }
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  highlightedMessageId.value = targetId
-  startHighlightTimer()
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  highlightedMessageId.value = targetId;
+  startHighlightTimer();
 }
 
 function showMessageInfo(msg: ChatMessage) {
@@ -145,85 +149,85 @@ function showMessageInfo(msg: ChatMessage) {
     title: `Sent by @${msg.senderName}`,
     description: `${new Date(msg.timestamp).toLocaleString()} • ${msg.encrypted ? 'AES-256-GCM E2EE' : 'Standard'}`,
     icon: 'i-heroicons-shield-check',
-    color: 'info'
-  })
+    color: 'info',
+  });
 }
 
 function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
-  const primaryActions: ContextMenuItem[] = []
+  const primaryActions: ContextMenuItem[] = [];
 
   if (!msg.isDeleted) {
     primaryActions.push({
       label: 'Reply',
       icon: 'i-heroicons-arrow-uturn-left',
-      onSelect: () => startReply(msg)
-    })
+      onSelect: () => startReply(msg),
+    });
   }
 
   if (msg.content && !msg.isDeleted) {
     primaryActions.push({
       label: 'Copy Text',
       icon: 'i-heroicons-document-duplicate',
-      onSelect: () => copyText(msg.content)
-    })
+      onSelect: () => copyText(msg.content),
+    });
   }
 
   if (msg.replyTo) {
     primaryActions.push({
       label: 'Jump to Replied Message',
       icon: 'i-heroicons-arrow-up-circle',
-      onSelect: () => scrollToMessage(msg.replyTo!.id)
-    })
+      onSelect: () => scrollToMessage(msg.replyTo!.id),
+    });
   }
 
-  const groups: ContextMenuItem[][] = []
+  const groups: ContextMenuItem[][] = [];
   if (primaryActions.length > 0) {
-    groups.push(primaryActions)
+    groups.push(primaryActions);
   }
 
   if (!msg.isDeleted && msg.files && msg.files.length > 0) {
-    const fileActions: ContextMenuItem[] = []
+    const fileActions: ContextMenuItem[] = [];
     if (msg.type === 'folder') {
       fileActions.push({
         label: `Download ZIP (${msg.files.length} files)`,
         icon: 'i-heroicons-arrow-down-tray',
-        onSelect: () => handleDownloadFolderZip(msg.id, msg.files!)
-      })
+        onSelect: () => handleDownloadFolderZip(msg.id, msg.files!),
+      });
     } else if (msg.files.length === 1 && msg.files[0]) {
-      const singleFile = msg.files[0]
+      const singleFile = msg.files[0];
       fileActions.push({
         label: `Save ${singleFile.name}`,
         icon: 'i-heroicons-arrow-down-tray',
-        onSelect: () => handleDownloadSingleFile(singleFile)
-      })
+        onSelect: () => handleDownloadSingleFile(singleFile),
+      });
     }
     fileActions.push({
       label: 'Copy File Name(s)',
       icon: 'i-heroicons-clipboard',
-      onSelect: () => copyText(msg.files!.map(f => f.relativePath || f.name).join('\n'), 'File names copied')
-    })
-    groups.push(fileActions)
+      onSelect: () => copyText(msg.files!.map(f => f.relativePath || f.name).join('\n'), 'File names copied'),
+    });
+    groups.push(fileActions);
   }
 
-  const secondaryActions: ContextMenuItem[] = []
+  const secondaryActions: ContextMenuItem[] = [];
   if (!isMyMessage(msg) && props.activeDmPeer?.id !== msg.senderId) {
     secondaryActions.push({
       label: `Direct Message @${msg.senderName}`,
       icon: 'i-heroicons-lock-closed',
-      onSelect: () => emit('dm-user', msg.senderId)
-    })
+      onSelect: () => emit('dm-user', msg.senderId),
+    });
   }
   secondaryActions.push({
     label: 'Copy @Username',
     icon: 'i-heroicons-at-symbol',
-    onSelect: () => copyText(`@${msg.senderName}`, `Copied @${msg.senderName}`)
-  })
+    onSelect: () => copyText(`@${msg.senderName}`, `Copied @${msg.senderName}`),
+  });
   secondaryActions.push({
     label: 'Message Details',
     icon: 'i-heroicons-information-circle',
-    onSelect: () => showMessageInfo(msg)
-  })
-  groups.push(secondaryActions)
+    onSelect: () => showMessageInfo(msg),
+  });
+  groups.push(secondaryActions);
 
   if (isMyMessage(msg) && !msg.isDeleted) {
     groups.push([
@@ -231,110 +235,110 @@ function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
         label: 'Delete Message',
         icon: 'i-heroicons-trash',
         color: 'error',
-        onSelect: () => emit('delete', msg.id)
-      }
-    ])
+        onSelect: () => emit('delete', msg.id),
+      },
+    ]);
   }
 
-  return groups
+  return groups;
 }
 
 const menuItemsById = computed<Record<string, ContextMenuItem[][]>>(() => {
-  const map: Record<string, ContextMenuItem[][]> = {}
+  const map: Record<string, ContextMenuItem[][]> = {};
   for (const msg of props.messages) {
-    map[msg.id] = buildMenuGroups(msg)
+    map[msg.id] = buildMenuGroups(msg);
   }
-  return map
-})
+  return map;
+});
 
 function getContextItems(msgId: string): ContextMenuItem[][] {
-  return menuItemsById.value[msgId] ?? []
+  return menuItemsById.value[msgId] ?? [];
 }
 
 function getDropdownItems(msgId: string): DropdownMenuItem[][] {
-  return (menuItemsById.value[msgId] ?? []) as DropdownMenuItem[][]
+  return (menuItemsById.value[msgId] ?? []) as DropdownMenuItem[][];
 }
 
 function handleDropdownOpenChange(msgId: string, open: boolean) {
   if (open) {
-    activeDropdownMessageId.value = msgId
+    activeDropdownMessageId.value = msgId;
   } else if (activeDropdownMessageId.value === msgId) {
-    activeDropdownMessageId.value = null
+    activeDropdownMessageId.value = null;
   }
 }
 
 function handleTouchSheetSelect(item: ContextMenuItem) {
-  item.onSelect?.(new globalThis.Event('select'))
-  touchSheetMessage.value = null
+  item.onSelect?.(new globalThis.Event('select'));
+  touchSheetMessage.value = null;
 }
 
 function handleTouchStart(event: TouchEvent, msg: ChatMessage) {
-  const touch = event.touches[0]
+  const touch = event.touches[0];
   if (!touch)
-    return
-  touchStartPos = { x: touch.clientX, y: touch.clientY }
-  pendingLongPressMsg.value = msg
-  startLongPress()
+    return;
+  touchStartPos = { x: touch.clientX, y: touch.clientY };
+  pendingLongPressMsg.value = msg;
+  startLongPress();
 }
 
 function handleTouchMove(event: TouchEvent) {
   if (!pendingLongPressMsg.value)
-    return
-  const touch = event.touches[0]
+    return;
+  const touch = event.touches[0];
   if (!touch)
-    return
+    return;
   if (Math.abs(touch.clientX - touchStartPos.x) > 10 || Math.abs(touch.clientY - touchStartPos.y) > 10) {
-    pendingLongPressMsg.value = null
-    cancelLongPress()
+    pendingLongPressMsg.value = null;
+    cancelLongPress();
   }
 }
 
 function handleTouchEnd() {
-  pendingLongPressMsg.value = null
-  cancelLongPress()
+  pendingLongPressMsg.value = null;
+  cancelLongPress();
 }
 
 async function handleDownloadSingleFile(file: FileItem) {
-  downloadingFileId.value = file.id
+  downloadingFileId.value = file.id;
   try {
-    const ok = await downloadFileFromIDB(file)
+    const ok = await downloadFileFromIDB(file);
     if (!ok) {
       toast.add({
         title: 'File not found locally',
         description: 'This file is no longer in browser storage.',
         icon: 'i-heroicons-exclamation-triangle',
-        color: 'warning'
-      })
+        color: 'warning',
+      });
     }
   } finally {
-    downloadingFileId.value = null
+    downloadingFileId.value = null;
   }
 }
 
 async function handleDownloadFolderZip(msgId: string, files: FileItem[]) {
-  const folderName = files[0]?.relativePath?.split('/')[0] ?? 'Folder'
-  zippingMessageId.value = msgId
+  const folderName = files[0]?.relativePath?.split('/')[0] ?? 'Folder';
+  zippingMessageId.value = msgId;
   try {
-    await downloadFolderAsZipFromIDB(files, folderName)
+    await downloadFolderAsZipFromIDB(files, folderName);
   } catch (err) {
-    console.error('Failed to bundle zip from IndexedDB:', err)
+    console.error('Failed to bundle zip from IndexedDB:', err);
     toast.add({
       title: 'ZIP creation failed',
       description: 'One or more files are missing from browser storage.',
       icon: 'i-heroicons-exclamation-triangle',
-      color: 'error'
-    })
+      color: 'error',
+    });
   } finally {
-    zippingMessageId.value = null
+    zippingMessageId.value = null;
   }
 }
 
 function getFolderName(files: FileItem[]): string {
-  return files[0]?.relativePath?.split('/')[0] ?? 'Folder'
+  return files[0]?.relativePath?.split('/')[0] ?? 'Folder';
 }
 
 function getTotalFilesSize(files: FileItem[]): number {
-  return files.reduce((acc, f) => acc + f.size, 0)
+  return files.reduce((acc, f) => acc + f.size, 0);
 }
 </script>
 
@@ -387,7 +391,7 @@ function getTotalFilesSize(files: FileItem[]): number {
           ? 'bg-primary/15'
           : isMessageAlertingMe(msg)
             ? 'bg-warning/10 border-l-2 border-warning'
-            : ''
+            : '',
       ]"
     >
       <UAvatar
@@ -426,7 +430,7 @@ function getTotalFilesSize(files: FileItem[]): number {
               isMyMessage(msg) ? 'left-0' : 'right-0',
               activeDropdownMessageId === msg.id
                 ? 'opacity-100 pointer-events-auto'
-                : 'opacity-100 pointer-events-auto sm:opacity-0 sm:pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto sm:group-focus-within:opacity-100 sm:group-focus-within:pointer-events-auto'
+                : 'opacity-100 pointer-events-auto sm:opacity-0 sm:pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto sm:group-focus-within:opacity-100 sm:group-focus-within:pointer-events-auto',
             ]"
           >
             <UButton
@@ -477,7 +481,7 @@ function getTotalFilesSize(files: FileItem[]): number {
               :class="[
                 isMyMessage(msg)
                   ? 'bg-primary text-white border-primary'
-                  : 'bg-elevated/60 text-highlighted border-default'
+                  : 'bg-elevated/60 text-highlighted border-default',
               ]"
               @touchstart.passive="handleTouchStart($event, msg)"
               @touchmove.passive="handleTouchMove"
@@ -492,7 +496,7 @@ function getTotalFilesSize(files: FileItem[]): number {
                 :class="[
                   isMyMessage(msg)
                     ? 'bg-black/20 border-white text-white/95'
-                    : 'bg-default border-primary text-muted'
+                    : 'bg-default border-primary text-muted',
                 ]"
                 @click="scrollToMessage(msg.replyTo.id)"
               >

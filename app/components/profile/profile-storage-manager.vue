@@ -1,105 +1,103 @@
 <!-- app/components/profile/ProfileStorageManager.vue -->
 <script setup lang="ts">
-import type { ChatMessage, SavedRoom, StoredFileRecord } from '~/types/chat'
-import { formatMessageTimestamp } from '~/utils/chat'
-import { downloadFileFromIDB, formatBytes, getFileIcon } from '~/utils/file'
+import { formatMessageTimestamp } from '~/utils/chat';
+import { downloadFileFromIDB, formatBytes, getFileIcon } from '~/utils/file';
+
+import type { ChatMessage, SavedRoom, StoredFileRecord } from '~/types/chat';
 
 const props = defineProps<{
-  storageUsage: { usedBytes: number, quotaBytes: number }
-  storedMessages: ChatMessage[]
-  storedFiles: StoredFileRecord[]
-  savedRooms: SavedRoom[]
-  isLoading: boolean
-}>()
+  storageUsage: { usedBytes: number; quotaBytes: number };
+  storedMessages: ChatMessage[];
+  storedFiles: StoredFileRecord[];
+  savedRooms: SavedRoom[];
+  isLoading: boolean;
+}>();
 
 const emit = defineEmits<{
-  (e: 'refresh'): void
-  (e: 'prune-orphans'): void
-  (e: 'export-json'): void
-  (e: 'clear-room-messages', roomId: string): void
-  (e: 'clear-room-files', roomId: string): void
-  (e: 'purge-room', roomId: string): void
-  (e: 'delete-file', payload: { id: string, name: string }): void
-  (e: 'wipe-all'): Promise<void> | void
-}>()
+  (e: 'refresh'): void;
+  (e: 'pruneOrphans'): void;
+  (e: 'exportJson'): void;
+  (e: 'clearRoomMessages', roomId: string): void;
+  (e: 'clearRoomFiles', roomId: string): void;
+  (e: 'purgeRoom', roomId: string): void;
+  (e: 'deleteFile', payload: { id: string; name: string }): void;
+  (e: 'wipeAll'): Promise<void> | void;
+}>();
 
-const fileSearchQuery = ref('')
-const fileRoomFilter = ref<string>('all')
-const confirmResetOpen = ref(false)
+const fileSearchQuery = ref('');
+const fileRoomFilter = ref<string>('all');
+const confirmResetOpen = ref(false);
 
 const totalCachedFileBytes = computed(() =>
-  props.storedFiles.reduce((acc, f) => acc + (f.size || 0), 0)
-)
+  props.storedFiles.reduce((acc, f) => acc + (f.size || 0), 0));
 
 const quotaPercent = computed(() => {
   if (!props.storageUsage.quotaBytes)
-    return 0
-  return Math.min(100, Number(((props.storageUsage.usedBytes / props.storageUsage.quotaBytes) * 100).toFixed(2)))
-})
+    return 0;
+  return Math.min(100, Number(((props.storageUsage.usedBytes / props.storageUsage.quotaBytes) * 100).toFixed(2)));
+});
 
 interface RoomStorageSummary {
-  roomId: string
-  messageCount: number
-  dmMessageCount: number
-  fileCount: number
-  fileBytes: number
-  isSaved: boolean
+  roomId: string;
+  messageCount: number;
+  dmMessageCount: number;
+  fileCount: number;
+  fileBytes: number;
+  isSaved: boolean;
 }
 
 const roomStorageBreakdown = computed<RoomStorageSummary[]>(() => {
   const roomIds = new Set<string>([
     ...props.savedRooms.map(r => r.id),
     ...props.storedMessages.map(m => m.roomId),
-    ...props.storedFiles.map(f => f.roomId)
-  ])
+    ...props.storedFiles.map(f => f.roomId),
+  ]);
 
-  const summaries: RoomStorageSummary[] = []
+  const summaries: RoomStorageSummary[] = [];
   for (const roomId of roomIds) {
-    const msgs = props.storedMessages.filter(m => m.roomId === roomId)
-    const files = props.storedFiles.filter(f => f.roomId === roomId)
+    const msgs = props.storedMessages.filter(m => m.roomId === roomId);
+    const files = props.storedFiles.filter(f => f.roomId === roomId);
     summaries.push({
       roomId,
       messageCount: msgs.filter(m => !(m.channelContext || 'room').startsWith('dm:')).length,
       dmMessageCount: msgs.filter(m => (m.channelContext || 'room').startsWith('dm:')).length,
       fileCount: files.length,
       fileBytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
-      isSaved: props.savedRooms.some(r => r.id === roomId)
-    })
+      isSaved: props.savedRooms.some(r => r.id === roomId),
+    });
   }
 
-  return summaries.sort((a, b) => (b.fileBytes + b.messageCount * 256) - (a.fileBytes + a.messageCount * 256))
-})
+  return summaries.sort((a, b) => (b.fileBytes + b.messageCount * 256) - (a.fileBytes + a.messageCount * 256));
+});
 
 const filteredStoredFiles = computed(() => {
-  let list = props.storedFiles
+  let list = props.storedFiles;
   if (fileRoomFilter.value !== 'all') {
-    list = list.filter(f => f.roomId === fileRoomFilter.value)
+    list = list.filter(f => f.roomId === fileRoomFilter.value);
   }
-  const q = fileSearchQuery.value.trim().toLowerCase()
+  const q = fileSearchQuery.value.trim().toLowerCase();
   if (!q)
-    return list
+    return list;
   return list.filter(f =>
     f.name.toLowerCase().includes(q)
     || f.relativePath?.toLowerCase().includes(q)
-    || f.roomId.toLowerCase().includes(q)
-  )
-})
+    || f.roomId.toLowerCase().includes(q));
+});
 
 const referencedFileIds = computed(() => {
-  const set = new Set<string>()
+  const set = new Set<string>();
   for (const m of props.storedMessages) {
     if (!m.isDeleted && m.files) {
       for (const f of m.files) {
-        set.add(f.id)
+        set.add(f.id);
       }
     }
   }
-  return set
-})
+  return set;
+});
 
 const orphanedFilesCount = computed(() =>
-  props.storedFiles.filter(f => !referencedFileIds.value.has(f.id)).length
-)
+  props.storedFiles.filter(f => !referencedFileIds.value.has(f.id)).length);
 
 async function handleDownloadStoredFile(record: StoredFileRecord) {
   await downloadFileFromIDB({
@@ -107,13 +105,13 @@ async function handleDownloadStoredFile(record: StoredFileRecord) {
     name: record.name,
     relativePath: record.relativePath,
     size: record.size,
-    type: record.type
-  })
+    type: record.type,
+  });
 }
 
 async function handleConfirmFullReset() {
-  confirmResetOpen.value = false
-  await emit('wipe-all')
+  confirmResetOpen.value = false;
+  await emit('wipeAll');
 }
 </script>
 
@@ -153,7 +151,7 @@ async function handleConfirmFullReset() {
           variant="soft"
           size="xs"
           class="rounded-none font-mono"
-          @click="emit('prune-orphans')"
+          @click="emit('pruneOrphans')"
         >
           Prune Orphans ({{ orphanedFilesCount }})
         </UButton>
@@ -163,7 +161,7 @@ async function handleConfirmFullReset() {
           variant="outline"
           size="xs"
           class="rounded-none font-mono"
-          @click="emit('export-json')"
+          @click="emit('exportJson')"
         >
           Export JSON
         </UButton>
@@ -295,7 +293,7 @@ async function handleConfirmFullReset() {
               variant="outline"
               class="rounded-none font-mono"
               :disabled="room.messageCount + room.dmMessageCount === 0"
-              @click="emit('clear-room-messages', room.roomId)"
+              @click="emit('clearRoomMessages', room.roomId)"
             >
               Clear Messages
             </UButton>
@@ -305,7 +303,7 @@ async function handleConfirmFullReset() {
               variant="outline"
               class="rounded-none font-mono"
               :disabled="room.fileCount === 0"
-              @click="emit('clear-room-files', room.roomId)"
+              @click="emit('clearRoomFiles', room.roomId)"
             >
               Clear Files
             </UButton>
@@ -315,7 +313,7 @@ async function handleConfirmFullReset() {
               variant="ghost"
               icon="i-heroicons-trash"
               class="rounded-none font-mono"
-              @click="emit('purge-room', room.roomId)"
+              @click="emit('purgeRoom', room.roomId)"
             >
               Purge Room
             </UButton>
@@ -422,7 +420,7 @@ async function handleConfirmFullReset() {
               size="xs"
               class="rounded-none"
               :aria-label="`Delete ${file.name}`"
-              @click="emit('delete-file', { id: file.id, name: file.name })"
+              @click="emit('deleteFile', { id: file.id, name: file.name })"
             />
           </div>
         </div>

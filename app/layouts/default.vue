@@ -1,88 +1,90 @@
 <!-- app/layouts/default.vue -->
 <script setup lang="ts">
-import type { RadioGroupItem } from '@nuxt/ui'
-import { useEventListener } from '@vueuse/core'
-import type { SavedRoom, User } from '~/types/chat'
-import { formatBytes } from '~/utils/file'
+import { useEventListener } from '@vueuse/core';
+
+import { formatBytes } from '~/utils/file';
 import {
   getOrCreateUserProfile,
   getSavedRooms,
   getStorageUsage,
-  upsertSavedRoom
-} from '~/utils/storage'
+  upsertSavedRoom,
+} from '~/utils/storage';
 
-const router = useRouter()
+import type { RadioGroupItem } from '@nuxt/ui';
+import type { SavedRoom, User } from '~/types/chat';
 
-const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile())
-const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms())
-const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }))
+const router = useRouter();
 
-const isCreateModalOpen = ref(false)
+const currentUser = useState<User>('p2p_user', () => getOrCreateUserProfile());
+const savedRooms = useState<SavedRoom[]>('p2p_rooms', () => getSavedRooms());
+const vaultStats = useState('p2p_vault_stats', () => ({ usedBytes: 0, quotaBytes: 0 }));
+
+const isCreateModalOpen = ref(false);
 
 const createRoomState = reactive({
   name: '',
-  accessMode: 'approval' as 'approval' | 'open'
-})
+  accessMode: 'approval' as 'approval' | 'open',
+});
 
 const accessModeOptions: RadioGroupItem[] = [
   {
     label: 'Approval Required',
     value: 'approval',
-    description: 'People wait until you approve them.'
+    description: 'People wait until you approve them.',
   },
   {
     label: 'Open Link',
     value: 'open',
-    description: 'Anyone with the link joins directly.'
-  }
-]
+    description: 'Anyone with the link joins directly.',
+  },
+];
 
 async function refreshVaultStats() {
-  vaultStats.value = await getStorageUsage()
+  vaultStats.value = await getStorageUsage();
 }
 
 useEventListener(window, 'storage', (event: StorageEvent) => {
   if (event.key === 'p2p_e2ee_profile' && event.newValue) {
     try {
-      currentUser.value = JSON.parse(event.newValue) as User
+      currentUser.value = JSON.parse(event.newValue) as User;
     } catch {
       // Ignore malformed payload
     }
   } else if (event.key === 'p2p_saved_rooms') {
-    savedRooms.value = getSavedRooms()
+    savedRooms.value = getSavedRooms();
   }
-})
+});
 
 onMounted(async () => {
-  currentUser.value = getOrCreateUserProfile()
-  savedRooms.value = getSavedRooms()
-  await refreshVaultStats()
-})
+  currentUser.value = getOrCreateUserProfile();
+  savedRooms.value = getSavedRooms();
+  await refreshVaultStats();
+});
 
 function sanitizeSlug(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-|-$/g, '')
+    .replace(/^-|-$/g, '');
 }
 
 function handleCreateChannel() {
-  const slug = sanitizeSlug(createRoomState.name)
+  const slug = sanitizeSlug(createRoomState.name);
   if (!slug)
-    return
+    return;
 
   savedRooms.value = upsertSavedRoom({
     id: slug,
     name: slug,
     role: 'host',
     accessMode: createRoomState.accessMode,
-    joinedAt: Date.now()
-  })
+    joinedAt: Date.now(),
+  });
 
-  isCreateModalOpen.value = false
-  createRoomState.name = ''
-  router.push(`/room/${slug}?host=1&mode=${createRoomState.accessMode}`)
+  isCreateModalOpen.value = false;
+  createRoomState.name = '';
+  router.push(`/room/${slug}?host=1&mode=${createRoomState.accessMode}`);
 }
 </script>
 

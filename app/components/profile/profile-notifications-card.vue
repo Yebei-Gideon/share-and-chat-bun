@@ -1,14 +1,15 @@
 <!-- app/components/profile/ProfileNotificationsCard.vue -->
 <script setup lang="ts">
-import type { SavedRoom } from '~/types/chat'
-import { playNotificationSound, unlockNotificationAudio } from '~/utils/notifications'
+import { playNotificationSound, unlockNotificationAudio } from '~/utils/notifications';
+
+import type { SavedRoom } from '~/types/chat';
 
 defineProps<{
-  username: string
-  savedRooms: SavedRoom[]
-}>()
+  username: string;
+  savedRooms: SavedRoom[];
+}>();
 
-const toast = useToast()
+const toast = useToast();
 const {
   isGlobalMuted,
   mutedChannels,
@@ -17,64 +18,64 @@ const {
   ensurePermissions,
   isChannelMuted,
   toggleChannelMuted,
-  unmuteAllChannels
-} = useNotificationPrefs()
+  unmuteAllChannels,
+} = useNotificationPrefs();
 
 async function handleRequestBrowserNotifPermission() {
-  unlockNotificationAudio()
-  const granted = await ensurePermissions()
+  unlockNotificationAudio();
+  const granted = await ensurePermissions();
   if (granted || permission.value === 'granted') {
-    playNotificationSound('mention-user')
+    playNotificationSound('mention-user');
     toast.add({
       title: 'Browser notifications enabled',
       description: 'You will receive desktop popups and sound chimes for @mentions and replies.',
       icon: 'i-heroicons-bell-alert',
-      color: 'success'
-    })
+      color: 'success',
+    });
   } else if (permission.value === 'denied') {
     toast.add({
       title: 'Notifications blocked by browser',
       description: 'Allow notifications in your browser address bar site settings and reload.',
       icon: 'i-heroicons-exclamation-triangle',
-      color: 'warning'
-    })
+      color: 'warning',
+    });
   }
 }
 
 function handleToggleGlobalMute(muted: boolean) {
-  isGlobalMuted.value = muted
+  isGlobalMuted.value = muted;
   if (!muted) {
-    unlockNotificationAudio()
-    playNotificationSound('mention-user')
+    unlockNotificationAudio();
+    playNotificationSound('mention-user');
   }
   toast.add({
     title: muted ? 'All channel notifications muted' : 'Notifications enabled across channels',
     icon: muted ? 'i-heroicons-bell-slash' : 'i-heroicons-bell',
-    color: 'neutral'
-  })
+    color: 'neutral',
+  });
 }
 
 function handleToggleSpecificChannel(roomId: string) {
-  const nextMuted = toggleChannelMuted(roomId)
+  const nextMuted = toggleChannelMuted(roomId);
   if (!nextMuted && !isGlobalMuted.value) {
-    unlockNotificationAudio()
+    unlockNotificationAudio();
   }
 }
 
 function handleEnableAllSpecificChannels() {
-  unmuteAllChannels()
-  unlockNotificationAudio()
-  playNotificationSound('mention-all')
+  unmuteAllChannels();
+  unlockNotificationAudio();
+  playNotificationSound('mention-all');
   toast.add({
     title: 'Notifications enabled for all channels',
     icon: 'i-heroicons-bell-alert',
-    color: 'success'
-  })
+    color: 'success',
+  });
 }
 
 function handleTestSound() {
-  unlockNotificationAudio()
-  playNotificationSound('mention-all')
+  unlockNotificationAudio();
+  playNotificationSound('mention-all');
 }
 </script>
 
