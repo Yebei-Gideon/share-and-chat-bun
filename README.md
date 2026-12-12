@@ -1,10 +1,15 @@
-# CipherShare
+<div align="center">
+  <img src="./logo.svg" alt="CipherShare Logo" />
+  <h1>
+    <a href="https://share-and-chat.onrender.com" target="_blank" rel="noopener noreferrer">
+      CipherShare
+    </a>
+  </h1>
+</div>
 
 **Direct Browser-to-Browser End-to-End Encrypted Chat & File Sharing.**
 
 CipherShare is a zero-cloud, peer-to-peer workspace built with **Nuxt 4**, **Nuxt UI**, **Bun**, and **WebRTC**. Messages, direct messages, files, and entire directory trees are encrypted directly in your browser using **ECDH + AES-256-GCM** and streamed straight between connected peers-never stored on a central server.
-
----
 
 ## Key Features
 

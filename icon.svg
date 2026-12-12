@@ -1,18 +1,229 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="CipherShare Logo">
-  
-  <rect x="2" y="2" width="60" height="60" fill="#09090B" stroke="#10B981" stroke-width="2.5" />
+  <style>
+    .icon-badge,
+    .icon-frame,
+    .icon-ticks,
+    .icon-shackle,
+    .icon-body,
+    .icon-node-left,
+    .icon-node-right {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
 
-  
-  <path d="M2 10H10M54 10H62M2 54H10M54 54H62" stroke="#10B981" stroke-width="1.5" opacity="0.5" />
+    .icon-badge {
+      animation: badge-float 4.8s ease-in-out infinite;
+    }
 
-  
-  <path d="M22 26V19C22 13.477 26.477 9 32 9C37.523 9 42 13.477 42 19V26" stroke="#F8FAFC" stroke-width="3.5" stroke-linecap="square" />
+    .icon-frame {
+      stroke-dasharray: 240;
+      animation:
+        frame-draw 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        frame-pulse 3.2s ease-in-out infinite 0.8s;
+    }
 
-  
-  <rect x="14" y="26" width="36" height="26" fill="#18181B" stroke="#10B981" stroke-width="2.5" />
+    .icon-ticks {
+      stroke-dasharray: 8;
+      animation:
+        ticks-draw 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both,
+        ticks-pulse 2.4s ease-in-out infinite 0.8s;
+    }
 
-  
-  <rect x="20" y="36" width="6" height="6" fill="#10B981" />
-  <rect x="38" y="36" width="6" height="6" fill="#38BDF8" />
-  <path d="M26 39H38" stroke="#F8FAFC" stroke-width="2.5" stroke-dasharray="2 2" />
+    .icon-shackle {
+      stroke-dasharray: 48;
+      animation:
+        shackle-draw 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        shackle-lock-cycle 3.2s cubic-bezier(0.34, 1.56, 0.64, 1) infinite 0.7s;
+    }
+
+    .icon-body {
+      stroke-dasharray: 124;
+      animation:
+        body-draw 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        body-lock-thud 3.2s ease-in-out infinite 0.75s;
+    }
+
+    .icon-node-left {
+      animation: peer-ping 1.6s ease-in-out infinite;
+    }
+
+    .icon-node-right {
+      animation: peer-ping 1.6s ease-in-out infinite 0.8s;
+    }
+
+    .icon-stream {
+      animation: packet-flow 1s linear infinite;
+    }
+
+    svg:hover .icon-stream {
+      animation-duration: 0.45s;
+    }
+
+    svg:hover .icon-shackle {
+      animation: none;
+      transform: translateY(-2.5px);
+    }
+
+    svg:hover .icon-ticks {
+      opacity: 1;
+      stroke-width: 2;
+    }
+
+    svg:hover .icon-node-left,
+    svg:hover .icon-node-right {
+      animation-duration: 0.9s;
+    }
+
+    @keyframes badge-float {
+      0%,
+      100% {
+        transform: translateY(0);
+      }
+      50% {
+        transform: translateY(-1.5px);
+      }
+    }
+
+    @keyframes frame-draw {
+      from {
+        stroke-dashoffset: 240;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes frame-pulse {
+      0%,
+      100% {
+        opacity: 1;
+        transform: scale(1);
+        stroke-width: 2.5;
+      }
+      50% {
+        opacity: 0.82;
+        transform: scale(0.985);
+        stroke-width: 3.2;
+      }
+    }
+
+    @keyframes ticks-draw {
+      from {
+        stroke-dashoffset: 8;
+        opacity: 0;
+      }
+      to {
+        stroke-dashoffset: 0;
+        opacity: 0.5;
+      }
+    }
+
+    @keyframes ticks-pulse {
+      0%,
+      100% {
+        opacity: 0.4;
+        transform: scale(1);
+      }
+      50% {
+        opacity: 1;
+        transform: scale(1.03);
+      }
+    }
+
+    @keyframes shackle-draw {
+      from {
+        stroke-dashoffset: 48;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes shackle-lock-cycle {
+      0%,
+      55%,
+      100% {
+        transform: translateY(0);
+      }
+      20% {
+        transform: translateY(-2px);
+      }
+      35% {
+        transform: translateY(0.5px);
+      }
+    }
+
+    @keyframes body-draw {
+      from {
+        stroke-dashoffset: 124;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes body-lock-thud {
+      0%,
+      30%,
+      50%,
+      100% {
+        transform: scale(1);
+      }
+      36% {
+        transform: scale(1.035, 0.975);
+      }
+      44% {
+        transform: scale(0.99, 1.01);
+      }
+    }
+
+    @keyframes peer-ping {
+      0%,
+      100% {
+        opacity: 0.6;
+        transform: scale(0.9);
+      }
+      50% {
+        opacity: 1;
+        transform: scale(1.22);
+      }
+    }
+
+    @keyframes packet-flow {
+      from {
+        stroke-dashoffset: 8;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .icon-badge,
+      .icon-frame,
+      .icon-ticks,
+      .icon-shackle,
+      .icon-body,
+      .icon-node-left,
+      .icon-node-right,
+      .icon-stream {
+        animation: none;
+        stroke-dashoffset: 0;
+      }
+    }
+  </style>
+
+  <g class="icon-badge">
+    <rect class="icon-frame" x="2" y="2" width="60" height="60" fill="#09090B" stroke="#10B981" stroke-width="2.5" />
+
+    <path class="icon-ticks" d="M2 10H10M54 10H62M2 54H10M54 54H62" stroke="#10B981" stroke-width="1.5" opacity="0.5" />
+
+    <path class="icon-shackle" d="M22 26V19C22 13.477 26.477 9 32 9C37.523 9 42 13.477 42 19V26" stroke="#F8FAFC" stroke-width="3.5" stroke-linecap="square" />
+
+    <rect class="icon-body" x="14" y="26" width="36" height="26" fill="#18181B" stroke="#10B981" stroke-width="2.5" />
+
+    <rect class="icon-node-left" x="20" y="36" width="6" height="6" fill="#10B981" />
+    <rect class="icon-node-right" x="38" y="36" width="6" height="6" fill="#38BDF8" />
+    <path class="icon-stream" d="M26 39H38" stroke="#F8FAFC" stroke-width="2.5" stroke-dasharray="2 2" />
+  </g>
 </svg>

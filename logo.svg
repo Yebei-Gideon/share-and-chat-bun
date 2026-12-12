@@ -1,19 +1,262 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" width="320" height="64" fill="none" role="img" aria-label="CipherShare — Direct E2EE File &amp; Chat">
-  
-  <rect x="2" y="2" width="60" height="60" fill="#09090B" stroke="#10B981" stroke-width="2.5" />
-  <path d="M22 26V19C22 13.477 26.477 9 32 9C37.523 9 42 13.477 42 19V26" stroke="#F8FAFC" stroke-width="3.5" stroke-linecap="square" />
-  <rect x="14" y="26" width="36" height="26" fill="#18181B" stroke="#10B981" stroke-width="2.5" />
-  <rect x="20" y="36" width="6" height="6" fill="#10B981" />
-  <rect x="38" y="36" width="6" height="6" fill="#38BDF8" />
-  <path d="M26 39H38" stroke="#F8FAFC" stroke-width="2.5" stroke-dasharray="2 2" />
+  <style>
+    .logo-badge,
+    .logo-frame,
+    .logo-shackle,
+    .logo-body,
+    .logo-node-left,
+    .logo-node-right,
+    .logo-title,
+    .logo-title-accent,
+    .logo-subtitle {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
 
-  
-  <text x="78" y="37" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="26" font-weight="800" letter-spacing="-0.03em">
-    CIPHER<tspan fill="#10B981">SHARE</tspan>
+    .logo-badge {
+      animation: badge-float 4.8s ease-in-out infinite;
+    }
+
+    .logo-frame {
+      stroke-dasharray: 240;
+      animation:
+        frame-draw 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        frame-pulse 3.2s ease-in-out infinite 0.8s;
+    }
+
+    .logo-shackle {
+      stroke-dasharray: 48;
+      animation:
+        shackle-draw 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        shackle-lock-cycle 3.2s cubic-bezier(0.34, 1.56, 0.64, 1) infinite 0.7s;
+    }
+
+    .logo-body {
+      stroke-dasharray: 124;
+      animation:
+        body-draw 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        body-lock-thud 3.2s ease-in-out infinite 0.75s;
+    }
+
+    .logo-node-left {
+      animation: peer-ping 1.6s ease-in-out infinite;
+    }
+
+    .logo-node-right {
+      animation: peer-ping 1.6s ease-in-out infinite 0.8s;
+    }
+
+    .logo-stream {
+      animation: packet-flow 1s linear infinite;
+    }
+
+    .logo-title {
+      animation:
+        wordmark-enter 0.65s cubic-bezier(0.22, 1, 0.36, 1) both,
+        title-shimmer 3.6s ease-in-out infinite 0.65s;
+    }
+
+    .logo-title-accent {
+      animation: accent-pulse 3.6s ease-in-out infinite 0.45s;
+    }
+
+    .logo-subtitle {
+      animation:
+        wordmark-enter 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both,
+        subtitle-scan 3.6s ease-in-out infinite 0.85s;
+    }
+
+    svg:hover .logo-stream {
+      animation-duration: 0.45s;
+    }
+
+    svg:hover .logo-shackle {
+      animation: none;
+      transform: translateY(-2.5px);
+    }
+
+    svg:hover .logo-node-left,
+    svg:hover .logo-node-right {
+      animation-duration: 0.9s;
+    }
+
+    @keyframes badge-float {
+      0%,
+      100% {
+        transform: translateY(0);
+      }
+      50% {
+        transform: translateY(-1.5px);
+      }
+    }
+
+    @keyframes frame-draw {
+      from {
+        stroke-dashoffset: 240;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes frame-pulse {
+      0%,
+      100% {
+        opacity: 1;
+        transform: scale(1);
+        stroke-width: 2.5;
+      }
+      50% {
+        opacity: 0.82;
+        transform: scale(0.985);
+        stroke-width: 3.2;
+      }
+    }
+
+    @keyframes shackle-draw {
+      from {
+        stroke-dashoffset: 48;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes shackle-lock-cycle {
+      0%,
+      55%,
+      100% {
+        transform: translateY(0);
+      }
+      20% {
+        transform: translateY(-2px);
+      }
+      35% {
+        transform: translateY(0.5px);
+      }
+    }
+
+    @keyframes body-draw {
+      from {
+        stroke-dashoffset: 124;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes body-lock-thud {
+      0%,
+      30%,
+      50%,
+      100% {
+        transform: scale(1);
+      }
+      36% {
+        transform: scale(1.035, 0.975);
+      }
+      44% {
+        transform: scale(0.99, 1.01);
+      }
+    }
+
+    @keyframes peer-ping {
+      0%,
+      100% {
+        opacity: 0.6;
+        transform: scale(0.9);
+      }
+      50% {
+        opacity: 1;
+        transform: scale(1.22);
+      }
+    }
+
+    @keyframes packet-flow {
+      from {
+        stroke-dashoffset: 8;
+      }
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes wordmark-enter {
+      from {
+        opacity: 0;
+        transform: translateX(-6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+
+    @keyframes title-shimmer {
+      0%,
+      100% {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      30% {
+        opacity: 0.88;
+        transform: translateY(-0.5px);
+      }
+    }
+
+    @keyframes accent-pulse {
+      0%,
+      100% {
+        fill: #10B981;
+      }
+      50% {
+        fill: #34D399;
+      }
+    }
+
+    @keyframes subtitle-scan {
+      0%,
+      100% {
+        opacity: 0.72;
+        letter-spacing: 0.16em;
+      }
+      50% {
+        opacity: 1;
+        letter-spacing: 0.19em;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .logo-badge,
+      .logo-frame,
+      .logo-shackle,
+      .logo-body,
+      .logo-node-left,
+      .logo-node-right,
+      .logo-stream,
+      .logo-title,
+      .logo-title-accent,
+      .logo-subtitle {
+        animation: none;
+        stroke-dashoffset: 0;
+      }
+    }
+  </style>
+
+  <g class="logo-badge">
+    <rect class="logo-frame" x="2" y="2" width="60" height="60" fill="#09090B" stroke="#10B981" stroke-width="2.5" />
+    <path class="logo-shackle" d="M22 26V19C22 13.477 26.477 9 32 9C37.523 9 42 13.477 42 19V26" stroke="#F8FAFC" stroke-width="3.5" stroke-linecap="square" />
+    <rect class="logo-body" x="14" y="26" width="36" height="26" fill="#18181B" stroke="#10B981" stroke-width="2.5" />
+    <rect class="logo-node-left" x="20" y="36" width="6" height="6" fill="#10B981" />
+    <rect class="logo-node-right" x="38" y="36" width="6" height="6" fill="#38BDF8" />
+    <path class="logo-stream" d="M26 39H38" stroke="#F8FAFC" stroke-width="2.5" stroke-dasharray="2 2" />
+  </g>
+
+  <text class="logo-title" x="78" y="37" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="26" font-weight="800" letter-spacing="-0.03em">
+    CIPHER<tspan class="logo-title-accent" fill="#10B981">SHARE</tspan>
   </text>
 
-  
-  <text x="79" y="53" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.16em">
+  <text class="logo-subtitle" x="79" y="53" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.16em">
     DIRECT P2P • AES-256-GCM
   </text>
 </svg>
