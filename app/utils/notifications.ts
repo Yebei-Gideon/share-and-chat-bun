@@ -11,10 +11,23 @@ export interface NotificationMatch {
 
 let sharedAudioCtx: AudioContext | null = null;
 
+function isAudioContextConstructor(value: unknown): value is typeof AudioContext {
+  return typeof value === 'function';
+}
+
+function getWebkitAudioContext(): typeof AudioContext | undefined {
+  if (!('webkitAudioContext' in window))
+    return undefined;
+  const candidate: unknown = Reflect.get(window, 'webkitAudioContext');
+  return isAudioContextConstructor(candidate)
+    ? candidate
+    : undefined;
+}
+
 function getAudioContext(): AudioContext | null {
   if (import.meta.server)
     return null;
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const AudioCtx = window.AudioContext || getWebkitAudioContext();
   if (!AudioCtx)
     return null;
   sharedAudioCtx ??= new AudioCtx();
@@ -123,7 +136,7 @@ export function evaluateMessageNotification(
     }
   }
 
-  if (/(^|\s)@(all|everyone)(?=$|[\s.,!?;:])/i.test(text)) {
+  if (/(?:^|\s)@(?:all|everyone)(?=$|[\s.,!?;:])/i.test(text)) {
     return {
       shouldNotify: true,
       reason: 'mention-all',

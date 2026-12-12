@@ -21,6 +21,11 @@ import type {
 import type { AdmissionState, ChatMessage, RoomAccessMode, UseP2POptions, User } from '~/types/chat';
 
 type FileStartPayload = Extract<EncryptedDataPayload, { type: 'file-start' }>;
+type RoomJoinedMessage = Extract<IncomingSignalMessage, { type: 'room-joined' }>;
+type PendingListMessage = Extract<IncomingSignalMessage, { type: 'pending-list' }>;
+type OfferMessage = Extract<IncomingSignalMessage, { type: 'offer' }>;
+type AnswerMessage = Extract<IncomingSignalMessage, { type: 'answer' }>;
+type IceCandidateMessage = Extract<IncomingSignalMessage, { type: 'ice-candidate' }>;
 
 interface PeerSignalingMeta {
   pendingIceCandidates: RTCIceCandidateInit[];
@@ -502,6 +507,227 @@ export function useP2PSignaling(deps: {
     }
   }
 
+  async function hydrateSessionKey(session: PeerSession, senderUser?: User) {
+    if (!senderUser?.publicKeyJwk || !localKeys || session.aesKey)
+      return;
+
+    session.user = {
+      ...session.user,
+      ...senderUser,
+    };
+    session.aesKey = await deriveSharedAesKey(
+      localKeys.keyPair.privateKey,
+      senderUser.publicKeyJwk,
+    );
+    syncConnectedPeers();
+  }
+
+  async function connectOrRecoverRemotePeer(remoteUser: User) {
+    const existing = deps.peers.get(remoteUser.id);
+    const state = existing?.pc.connectionState;
+    if (state === 'connected' || state === 'connecting')
+      return;
+
+    if (existing && state === 'disconnected') {
+      await sendOfferForSession(existing, remoteUser.id, true);
+      return;
+    }
+
+    await createPeerConnection(remoteUser, true);
+  }
+
+  async function handleRoomJoinedSignal(msg: RoomJoinedMessage, activeRoom: string, userId: string) {
+    const isSilentRejoin = hasJoinedOnce && admissionState.value === 'admitted';
+    hasJoinedOnce = true;
+    admissionState.value = 'admitted';
+    isHost.value = Boolean(msg.isHost);
+    hostId.value = msg.hostId;
+    roomLocked.value = Boolean(msg.locked);
+    roomAccessMode.value = msg.accessMode || 'open';
+
+    upsertSavedRoom({
+      id: activeRoom,
+      name: activeRoom,
+      role: msg.isHost ? 'host' : 'member',
+      accessMode: roomAccessMode.value,
+      joinedAt: Date.now(),
+    });
+
+    const remotePeers = msg.peers.filter(p => p.id !== userId);
+    if (!isSilentRejoin) {
+      toast.add({
+        title: `Joined #${activeRoom}`,
+        description: msg.isHost
+          ? `Joined as Host (${remotePeers.length} other user(s) online)`
+          : `Joined room (${remotePeers.length} user(s) online)`,
+        icon: 'i-heroicons-check-circle',
+        color: 'success',
+      });
+    }
+
+    for (const remoteUser of remotePeers) {
+      await connectOrRecoverRemotePeer(remoteUser);
+    }
+  }
+
+  function handlePendingListSignal(msg: PendingListMessage, activeRoom: string) {
+    const prevCount = pendingKnocks.value.length;
+    pendingKnocks.value = msg.pending || [];
+    const newest = pendingKnocks.value.at(-1);
+    if (pendingKnocks.value.length <= prevCount || !newest)
+      return;
+
+    toast.add({
+      title: 'Join Request',
+      description: `${newest.username} wants to join #${activeRoom}`,
+      icon: 'i-heroicons-hand-raised',
+      color: 'primary',
+      actions: [
+        {
+          label: 'Admit',
+          color: 'success',
+          onClick: () => approvePeer(newest.id),
+        },
+      ],
+    });
+  }
+
+  function handleRoomLockChangedSignal(locked?: boolean) {
+    roomLocked.value = Boolean(locked);
+    toast.add({
+      title: roomLocked.value ? 'Room Locked' : 'Room Unlocked',
+      description: roomLocked.value
+        ? 'New join requests are blocked.'
+        : 'New users can now request to join.',
+      icon: roomLocked.value ? 'i-heroicons-lock-closed' : 'i-heroicons-lock-open',
+      color: roomLocked.value ? 'warning' : 'success',
+    });
+  }
+
+  function handleAccessModeChangedSignal(accessMode: RoomAccessMode) {
+    roomAccessMode.value = accessMode;
+    toast.add({
+      title: 'Entry Policy Updated',
+      description: `Room set to ${accessMode === 'approval'
+        ? 'Approval Required'
+        : 'Open Link'}.`,
+      icon: 'i-heroicons-shield-check',
+      color: 'info',
+    });
+  }
+
+  async function handlePeerLeftSignal(peerUserId: string, activeRoom: string) {
+    const session = deps.peers.get(peerUserId);
+    if (!session)
+      return;
+
+    toast.add({
+      title: `${session.user.username} Left`,
+      description: `Disconnected from #${activeRoom}`,
+      icon: 'i-heroicons-user-minus',
+      color: 'neutral',
+    });
+    clearIceRestartTimer(peerUserId);
+    peerSignalingMeta.delete(peerUserId);
+    deps.clearPeerTyping(peerUserId);
+    session.pc.close();
+    deps.peers.delete(peerUserId);
+    if (deps.activeDmPeer.value?.id === peerUserId) {
+      deps.activeDmPeer.value = null;
+      await deps.reloadChannelMessages();
+    }
+    syncConnectedPeers();
+  }
+
+  async function handleOfferSignal(msg: OfferMessage, activeRoom: string, user: User) {
+    if (msg.to !== user.id)
+      return;
+
+    const senderUser: User = msg.senderUser || {
+      id: msg.from,
+      username: 'User',
+      avatarColor: 'indigo',
+      avatarUrl: '',
+    };
+
+    const existing = deps.peers.get(msg.from);
+    const session = existing && existing.pc.signalingState !== 'closed'
+      ? existing
+      : await createPeerConnection(senderUser, false);
+
+    const meta = getOrCreateSignalingMeta(msg.from);
+    const isPolite = user.id < msg.from;
+    const offerCollision = meta.makingOffer || session.pc.signalingState !== 'stable';
+
+    meta.ignoreOffer = !isPolite && offerCollision;
+    if (meta.ignoreOffer) {
+      p2pLog('WebRTC', `Ignoring colliding offer from ${senderUser.username} (impolite peer)`);
+      return;
+    }
+
+    await hydrateSessionKey(session, msg.senderUser);
+
+    if (offerCollision && session.pc.signalingState === 'have-local-offer') {
+      await session.pc.setLocalDescription({ type: 'rollback' });
+    }
+
+    await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    await flushPendingIceCandidates(msg.from, session.pc);
+
+    const answer = await session.pc.createAnswer();
+    await session.pc.setLocalDescription(answer);
+    if (session.pc.localDescription && localKeys) {
+      sendSignal({
+        type: 'answer',
+        roomId: activeRoom,
+        from: user.id,
+        to: msg.from,
+        senderUser: {
+          ...user,
+          publicKeyJwk: localKeys.publicKeyJwk,
+          safetyFingerprint: localFingerprint.value,
+        },
+        sdp: session.pc.localDescription,
+      });
+    }
+  }
+
+  async function handleAnswerSignal(msg: AnswerMessage, userId: string) {
+    if (msg.to !== userId)
+      return;
+
+    const session = deps.peers.get(msg.from);
+    if (!session || session.pc.signalingState !== 'have-local-offer')
+      return;
+
+    await hydrateSessionKey(session, msg.senderUser);
+    await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    await flushPendingIceCandidates(msg.from, session.pc);
+  }
+
+  async function handleIceCandidateSignal(msg: IceCandidateMessage, userId: string) {
+    if (msg.to !== userId || !msg.candidate)
+      return;
+
+    const session = deps.peers.get(msg.from);
+    if (!session)
+      return;
+
+    const meta = getOrCreateSignalingMeta(msg.from);
+    if (!session.pc.remoteDescription) {
+      meta.pendingIceCandidates.push(msg.candidate);
+      return;
+    }
+
+    try {
+      await session.pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+    } catch (err) {
+      if (!meta.ignoreOffer) {
+        p2pLog('WebRTC', 'Failed adding ICE candidate', err);
+      }
+    }
+  }
+
   async function handleIncomingSignal(msg: IncomingSignalMessage) {
     const activeRoom = deps.getRoomId();
     const user = toRaw(deps.getCurrentUser());
@@ -517,7 +743,6 @@ export function useP2PSignaling(deps: {
         });
         break;
       }
-
       case 'denied': {
         admissionState.value = 'denied';
         denialReason.value = msg.reason || 'Access denied by host.';
@@ -529,7 +754,6 @@ export function useP2PSignaling(deps: {
         });
         break;
       }
-
       case 'kicked': {
         admissionState.value = 'kicked';
         denialReason.value = msg.reason || 'You were removed from this room.';
@@ -542,102 +766,22 @@ export function useP2PSignaling(deps: {
         });
         break;
       }
-
       case 'room-joined': {
-        const isSilentRejoin = hasJoinedOnce && admissionState.value === 'admitted';
-        hasJoinedOnce = true;
-        admissionState.value = 'admitted';
-        isHost.value = Boolean(msg.isHost);
-        hostId.value = msg.hostId;
-        roomLocked.value = Boolean(msg.locked);
-        roomAccessMode.value = msg.accessMode || 'open';
-
-        upsertSavedRoom({
-          id: activeRoom,
-          name: activeRoom,
-          role: msg.isHost ? 'host' : 'member',
-          accessMode: roomAccessMode.value,
-          joinedAt: Date.now(),
-        });
-
-        const remotePeers = msg.peers.filter(p => p.id !== user.id);
-        if (!isSilentRejoin) {
-          toast.add({
-            title: `Joined #${activeRoom}`,
-            description: msg.isHost
-              ? `Joined as Host (${remotePeers.length} other user(s) online)`
-              : `Joined room (${remotePeers.length} user(s) online)`,
-            icon: 'i-heroicons-check-circle',
-            color: 'success',
-          });
-        }
-
-        for (const remoteUser of remotePeers) {
-          const existing = deps.peers.get(remoteUser.id);
-          if (existing) {
-            if (existing.pc.connectionState === 'connected' || existing.pc.connectionState === 'connecting') {
-              continue;
-            }
-            if (existing.pc.connectionState === 'disconnected') {
-              await sendOfferForSession(existing, remoteUser.id, true);
-              continue;
-            }
-          }
-          await createPeerConnection(remoteUser, true);
-        }
+        await handleRoomJoinedSignal(msg, activeRoom, user.id);
         break;
       }
-
       case 'pending-list': {
-        const prevCount = pendingKnocks.value.length;
-        pendingKnocks.value = msg.pending || [];
-        if (pendingKnocks.value.length > prevCount) {
-          const newest = pendingKnocks.value[pendingKnocks.value.length - 1];
-          if (newest) {
-            toast.add({
-              title: 'Join Request',
-              description: `${newest.username} wants to join #${activeRoom}`,
-              icon: 'i-heroicons-hand-raised',
-              color: 'primary',
-              actions: [
-                {
-                  label: 'Admit',
-                  color: 'success',
-                  onClick: () => approvePeer(newest.id),
-                },
-              ],
-            });
-          }
-        }
+        handlePendingListSignal(msg, activeRoom);
         break;
       }
-
       case 'room-lock-changed': {
-        roomLocked.value = Boolean(msg.locked);
-        toast.add({
-          title: roomLocked.value ? 'Room Locked' : 'Room Unlocked',
-          description: roomLocked.value
-            ? 'New join requests are blocked.'
-            : 'New users can now request to join.',
-          icon: roomLocked.value ? 'i-heroicons-lock-closed' : 'i-heroicons-lock-open',
-          color: roomLocked.value ? 'warning' : 'success',
-        });
+        handleRoomLockChangedSignal(msg.locked);
         break;
       }
-
       case 'access-mode-changed': {
-        roomAccessMode.value = msg.accessMode;
-        toast.add({
-          title: 'Entry Policy Updated',
-          description: `Room set to ${msg.accessMode === 'approval'
-            ? 'Approval Required'
-            : 'Open Link'}.`,
-          icon: 'i-heroicons-shield-check',
-          color: 'info',
-        });
+        handleAccessModeChangedSignal(msg.accessMode);
         break;
       }
-
       case 'peer-joined': {
         if (msg.user.id !== user.id && !deps.peers.has(msg.user.id)) {
           toast.add({
@@ -650,138 +794,20 @@ export function useP2PSignaling(deps: {
         }
         break;
       }
-
       case 'peer-left': {
-        const session = deps.peers.get(msg.userId);
-        if (session) {
-          toast.add({
-            title: `${session.user.username} Left`,
-            description: `Disconnected from #${activeRoom}`,
-            icon: 'i-heroicons-user-minus',
-            color: 'neutral',
-          });
-          clearIceRestartTimer(msg.userId);
-          peerSignalingMeta.delete(msg.userId);
-          deps.clearPeerTyping(msg.userId);
-          session.pc.close();
-          deps.peers.delete(msg.userId);
-          if (deps.activeDmPeer.value?.id === msg.userId) {
-            deps.activeDmPeer.value = null;
-            await deps.reloadChannelMessages();
-          }
-          syncConnectedPeers();
-        }
+        await handlePeerLeftSignal(msg.userId, activeRoom);
         break;
       }
-
       case 'offer': {
-        if (msg.to !== user.id)
-          return;
-
-        const senderUser: User = msg.senderUser || {
-          id: msg.from,
-          username: 'User',
-          avatarColor: 'indigo',
-          avatarUrl: '',
-        };
-
-        const existing = deps.peers.get(msg.from);
-        const session = existing && existing.pc.signalingState !== 'closed'
-          ? existing
-          : await createPeerConnection(senderUser, false);
-
-        const meta = getOrCreateSignalingMeta(msg.from);
-        const isPolite = user.id < msg.from;
-        const offerCollision = meta.makingOffer || session.pc.signalingState !== 'stable';
-
-        meta.ignoreOffer = !isPolite && offerCollision;
-        if (meta.ignoreOffer) {
-          p2pLog('WebRTC', `Ignoring colliding offer from ${senderUser.username} (impolite peer)`);
-          return;
-        }
-
-        if (msg.senderUser?.publicKeyJwk && localKeys && !session.aesKey) {
-          session.user = {
-            ...session.user,
-            ...msg.senderUser,
-          };
-          session.aesKey = await deriveSharedAesKey(
-            localKeys.keyPair.privateKey,
-            msg.senderUser.publicKeyJwk,
-          );
-          syncConnectedPeers();
-        }
-
-        if (offerCollision && session.pc.signalingState === 'have-local-offer') {
-          await session.pc.setLocalDescription({ type: 'rollback' });
-        }
-
-        await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-        await flushPendingIceCandidates(msg.from, session.pc);
-
-        const answer = await session.pc.createAnswer();
-        await session.pc.setLocalDescription(answer);
-        if (session.pc.localDescription && localKeys) {
-          sendSignal({
-            type: 'answer',
-            roomId: activeRoom,
-            from: user.id,
-            to: msg.from,
-            senderUser: {
-              ...user,
-              publicKeyJwk: localKeys.publicKeyJwk,
-              safetyFingerprint: localFingerprint.value,
-            },
-            sdp: session.pc.localDescription,
-          });
-        }
+        await handleOfferSignal(msg, activeRoom, user);
         break;
       }
-
       case 'answer': {
-        if (msg.to !== user.id)
-          return;
-
-        const session = deps.peers.get(msg.from);
-        if (session && session.pc.signalingState === 'have-local-offer') {
-          if (msg.senderUser?.publicKeyJwk && localKeys && !session.aesKey) {
-            session.user = {
-              ...session.user,
-              ...msg.senderUser,
-            };
-            session.aesKey = await deriveSharedAesKey(
-              localKeys.keyPair.privateKey,
-              msg.senderUser.publicKeyJwk,
-            );
-            syncConnectedPeers();
-          }
-          await session.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          await flushPendingIceCandidates(msg.from, session.pc);
-        }
+        await handleAnswerSignal(msg, user.id);
         break;
       }
-
       case 'ice-candidate': {
-        if (msg.to !== user.id || !msg.candidate)
-          return;
-
-        const session = deps.peers.get(msg.from);
-        if (!session)
-          return;
-
-        const meta = getOrCreateSignalingMeta(msg.from);
-        if (!session.pc.remoteDescription) {
-          meta.pendingIceCandidates.push(msg.candidate);
-          return;
-        }
-
-        try {
-          await session.pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-        } catch (err) {
-          if (!meta.ignoreOffer) {
-            p2pLog('WebRTC', 'Failed adding ICE candidate', err);
-          }
-        }
+        await handleIceCandidateSignal(msg, user.id);
         break;
       }
     }

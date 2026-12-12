@@ -106,6 +106,72 @@ export function useP2PMessaging(deps: {
     }
   }
 
+  async function checkIsReplyToUser(storedMsg: ChatMessage, context: string, currentUserId: string): Promise<boolean> {
+    const replyId = storedMsg.replyTo?.id;
+    if (!replyId)
+      return false;
+
+    const localOriginal = messages.value.find(m => m.id === replyId)
+      ?? (await getMessagesFromIDB(storedMsg.roomId, context)).find(m => m.id === replyId);
+    return localOriginal?.senderId === currentUserId;
+  }
+
+  async function notifyIncomingChat(
+    storedMsg: ChatMessage,
+    currentUser: User,
+    context: string,
+    isCurrentRoomAndChannel: boolean,
+  ) {
+    const isReplyToMyMessage = await checkIsReplyToUser(storedMsg, context, currentUser.id);
+    const isMuted = isGlobalMuted.value || isChannelMuted(storedMsg.roomId);
+    const match = evaluateMessageNotification(storedMsg, currentUser, {
+      isReplyToMyMessage,
+      isMuted,
+    });
+
+    if (!match.shouldNotify || !match.reason)
+      return;
+
+    playNotificationSound(match.reason);
+
+    const previewBody = storedMsg.content
+      || (storedMsg.files?.length
+        ? `Sent ${storedMsg.files.length} file(s)`
+        : 'New message');
+
+    const iconMap = {
+      'mention-all': 'i-heroicons-megaphone',
+      'mention-user': 'i-heroicons-at-symbol',
+      'reply': 'i-heroicons-arrow-uturn-left',
+      'dm': 'i-heroicons-lock-closed',
+    } as const;
+
+    toast.add({
+      title: match.label,
+      description: previewBody.slice(0, 90),
+      icon: iconMap[match.reason],
+      color: match.reason === 'mention-all'
+        ? 'warning'
+        : 'primary',
+      actions: !isCurrentRoomAndChannel
+        ? [
+            {
+              label: 'Open',
+              color: 'neutral',
+              variant: 'outline',
+              onClick: () => {
+                router.push(`/room/${storedMsg.roomId}`);
+              },
+            },
+          ]
+        : undefined,
+    });
+
+    if (visibility.value === 'hidden' || !isCurrentRoomAndChannel) {
+      await showDesktopAlert(match.label, previewBody, `msg-${storedMsg.id}`);
+    }
+  }
+
   async function handleIncomingChat(session: PeerSession, incomingMsg: ChatMessage) {
     const context = incomingMsg.channelContext.startsWith('dm:')
       ? `dm:${session.user.id}`
@@ -118,68 +184,12 @@ export function useP2PMessaging(deps: {
     await saveMessageToIDB(storedMsg);
 
     const isCurrentRoomAndChannel = storedMsg.roomId === deps.getRoomId() && context === currentChannelContext.value;
-    if (isCurrentRoomAndChannel) {
-      if (!messages.value.some(m => m.id === storedMsg.id)) {
-        messages.value.push(storedMsg);
-        sortMessagesChronologically();
-      }
+    if (isCurrentRoomAndChannel && !messages.value.some(m => m.id === storedMsg.id)) {
+      messages.value.push(storedMsg);
+      sortMessagesChronologically();
     }
 
-    let isReplyToMyMessage = false;
-    if (storedMsg.replyTo?.id) {
-      const localOriginal = messages.value.find(m => m.id === storedMsg.replyTo!.id)
-        ?? (await getMessagesFromIDB(storedMsg.roomId, context)).find(m => m.id === storedMsg.replyTo!.id);
-      if (localOriginal?.senderId === currentUser.id) {
-        isReplyToMyMessage = true;
-      }
-    }
-
-    const isMuted = isGlobalMuted.value || isChannelMuted(storedMsg.roomId);
-    const match = evaluateMessageNotification(storedMsg, currentUser, {
-      isReplyToMyMessage,
-      isMuted,
-    });
-
-    if (match.shouldNotify && match.reason) {
-      playNotificationSound(match.reason);
-
-      const previewBody = storedMsg.content
-        || (storedMsg.files?.length
-          ? `Sent ${storedMsg.files.length} file(s)`
-          : 'New message');
-
-      const iconMap = {
-        'mention-all': 'i-heroicons-megaphone',
-        'mention-user': 'i-heroicons-at-symbol',
-        'reply': 'i-heroicons-arrow-uturn-left',
-        'dm': 'i-heroicons-lock-closed',
-      } as const;
-
-      toast.add({
-        title: match.label,
-        description: previewBody.slice(0, 90),
-        icon: iconMap[match.reason],
-        color: match.reason === 'mention-all'
-          ? 'warning'
-          : 'primary',
-        actions: !isCurrentRoomAndChannel
-          ? [
-              {
-                label: 'Open',
-                color: 'neutral',
-                variant: 'outline',
-                onClick: () => {
-                  router.push(`/room/${storedMsg.roomId}`);
-                },
-              },
-            ]
-          : undefined,
-      });
-
-      if (visibility.value === 'hidden' || !isCurrentRoomAndChannel) {
-        await showDesktopAlert(match.label, previewBody, `msg-${storedMsg.id}`);
-      }
-    }
+    await notifyIncomingChat(storedMsg, currentUser, context, isCurrentRoomAndChannel);
   }
 
   function handleIncomingTyping(session: PeerSession, roomId: string, rawContext: string, isTyping: boolean) {

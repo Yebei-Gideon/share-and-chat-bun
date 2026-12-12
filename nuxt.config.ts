@@ -1,5 +1,7 @@
 // nuxt.config.ts
-const siteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'https://share-and-chat.onrender.com';
+import { env } from 'std-env';
+
+const siteUrl = env.NUXT_PUBLIC_SITE_URL || 'https://share-and-chat.onrender.com';
 const siteTitle = 'CipherShare - Direct P2P End-to-End Encrypted Chat & File Sharing';
 const siteDescription = 'Zero-storage, browser-to-browser AES-256-GCM encrypted chat and direct file/folder transfers over WebRTC. No cloud uploads, no accounts, instant private rooms.';
 
@@ -116,7 +118,7 @@ export default defineNuxtConfig({
     turnCredential: '',
     public: {
       siteUrl,
-      signalingUrl: process.env.NUXT_PUBLIC_SIGNALING_URL || '',
+      signalingUrl: env.NUXT_PUBLIC_SIGNALING_URL || '',
     },
   },
 
