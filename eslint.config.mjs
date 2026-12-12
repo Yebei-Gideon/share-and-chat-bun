@@ -46,7 +46,7 @@ export default withNuxt(
       '.nuxt',
       '.output',
       'dist',
-      '**/*.svg'
+      '**/*.svg',
     ],
   }),
   {
