@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+if command -v bun &> /dev/null
+then
+	printf "Using bun to run lint-staged\n"
+	bun run lint-staged
+else
+	printf "Using npx to run lint-staged\n"
+	npx lint-staged
+fi
