@@ -102,20 +102,10 @@ function handleCreateChannel() {
           class="flex items-center gap-3 min-w-0"
           aria-label="CipherShare Home"
         >
-          <div class="w-9 h-9 rounded-none bg-primary text-white flex items-center justify-center flex-shrink-0">
-            <UIcon
-              name="i-heroicons-shield-check"
-              class="w-5 h-5"
-            />
-          </div>
-          <div class="min-w-0 text-left">
-            <p class="font-bold text-sm text-highlighted tracking-tight uppercase truncate">
-              CipherShare
-            </p>
-            <p class="text-[11px] font-mono text-muted truncate">
-              DIRECT FILE &amp; CHAT
-            </p>
-          </div>
+          <AppLogo
+            size="32"
+            :show-wordmark="true"
+          />
         </ULink>
 
         <nav

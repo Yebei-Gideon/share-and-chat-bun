@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" width="320" height="64" fill="none" role="img" aria-label="CipherShare — Direct E2EE File &amp; Chat">
+  
+  <rect x="2" y="2" width="60" height="60" fill="#09090B" stroke="#10B981" stroke-width="2.5" />
+  <path d="M22 26V19C22 13.477 26.477 9 32 9C37.523 9 42 13.477 42 19V26" stroke="#F8FAFC" stroke-width="3.5" stroke-linecap="square" />
+  <rect x="14" y="26" width="36" height="26" fill="#18181B" stroke="#10B981" stroke-width="2.5" />
+  <rect x="20" y="36" width="6" height="6" fill="#10B981" />
+  <rect x="38" y="36" width="6" height="6" fill="#38BDF8" />
+  <path d="M26 39H38" stroke="#F8FAFC" stroke-width="2.5" stroke-dasharray="2 2" />
+
+  
+  <text x="78" y="37" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="26" font-weight="800" letter-spacing="-0.03em">
+    CIPHER<tspan fill="#10B981">SHARE</tspan>
+  </text>
+
+  
+  <text x="79" y="53" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.16em">
+    DIRECT P2P • AES-256-GCM
+  </text>
+</svg>
