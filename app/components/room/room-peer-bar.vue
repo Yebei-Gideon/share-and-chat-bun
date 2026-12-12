@@ -15,7 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'select', peer: User | null): void;
-  (e: 'kick-peer', userId: string): void;
+  (e: 'kickPeer', userId: string): void;
 }>();
 
 const toast = useToast();
@@ -62,7 +62,7 @@ function getPeerMenuItems(peer: User): ContextMenuItem[][] {
         label: `Remove ${peer.username}`,
         icon: 'i-heroicons-no-symbol',
         color: 'error',
-        onSelect: () => emit('kick-peer', peer.id),
+        onSelect: () => emit('kickPeer', peer.id),
       },
     ]);
   }

@@ -10,11 +10,11 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'toggle-lock'): void;
-  (e: 'set-access-mode', mode: 'open' | 'approval'): void;
-  (e: 'approve-peer', userId: string): void;
-  (e: 'deny-peer', userId: string): void;
-  (e: 'kick-peer', userId: string): void;
+  (e: 'toggleLock'): void;
+  (e: 'setAccessMode', mode: 'open' | 'approval'): void;
+  (e: 'approvePeer', userId: string): void;
+  (e: 'denyPeer', userId: string): void;
+  (e: 'kickPeer', userId: string): void;
 }>();
 
 const open = defineModel<boolean>('open', { default: false });
@@ -46,7 +46,7 @@ const open = defineModel<boolean>('open', { default: false });
               :icon="roomLocked ? 'i-heroicons-lock-closed' : 'i-heroicons-lock-open'"
               size="xs"
               class="rounded-none font-mono"
-              @click="emit('toggle-lock')"
+              @click="emit('toggleLock')"
             >
               {{ roomLocked ? 'Locked' : 'Unlocked' }}
             </UButton>
@@ -66,7 +66,7 @@ const open = defineModel<boolean>('open', { default: false });
               variant="soft"
               size="xs"
               class="rounded-none font-mono"
-              @click="emit('set-access-mode', roomAccessMode === 'approval' ? 'open' : 'approval')"
+              @click="emit('setAccessMode', roomAccessMode === 'approval' ? 'open' : 'approval')"
             >
               {{ roomAccessMode === 'approval' ? 'Approval Required' : 'Open Link' }}
             </UButton>
@@ -129,7 +129,7 @@ const open = defineModel<boolean>('open', { default: false });
                   variant="soft"
                   size="xs"
                   class="rounded-none font-mono"
-                  @click="emit('approve-peer', knock.id)"
+                  @click="emit('approvePeer', knock.id)"
                 >
                   Admit
                 </UButton>
@@ -140,7 +140,7 @@ const open = defineModel<boolean>('open', { default: false });
                   size="xs"
                   class="rounded-none"
                   aria-label="Decline request"
-                  @click="emit('deny-peer', knock.id)"
+                  @click="emit('denyPeer', knock.id)"
                 />
               </div>
             </div>
@@ -202,7 +202,7 @@ const open = defineModel<boolean>('open', { default: false });
                 variant="soft"
                 size="xs"
                 class="rounded-none font-mono"
-                @click="emit('kick-peer', peer.id)"
+                @click="emit('kickPeer', peer.id)"
               >
                 Remove
               </UButton>

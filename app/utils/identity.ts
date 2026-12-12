@@ -176,7 +176,7 @@ function capitalize(word: string): string {
 
 /**
  * Fetches a random username from public APIs (Datamuse & RandomUser) with fast timeout
- * and seamless local fallback.
+ * and local fallback.
  */
 export async function fetchRandomUsername(): Promise<{ username: string; source: string }> {
   // 1. Try Datamuse public word-association API (adjective + noun)

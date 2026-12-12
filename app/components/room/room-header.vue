@@ -15,9 +15,9 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'exit-dm'): void;
-  (e: 'open-security'): void;
-  (e: 'open-mod'): void;
+  (e: 'exitDm'): void;
+  (e: 'openSecurity'): void;
+  (e: 'openMod'): void;
 }>();
 
 const toast = useToast();
@@ -57,7 +57,7 @@ async function copyInviteLink() {
             size="xs"
             class="rounded-none"
             aria-label="Back to room chat"
-            @click="emit('exit-dm')"
+            @click="emit('exitDm')"
           />
           <UChip
             color="success"
@@ -130,7 +130,7 @@ async function copyInviteLink() {
           size="xs"
           class="rounded-none font-mono"
           aria-label="View encryption key fingerprints"
-          @click="emit('open-security')"
+          @click="emit('openSecurity')"
         >
           <span class="hidden sm:inline">{{ connectedPeersCount }} Online</span>
         </UButton>
@@ -161,7 +161,7 @@ async function copyInviteLink() {
             size="xs"
             class="rounded-none font-mono"
             aria-label="Open room settings"
-            @click="emit('open-mod')"
+            @click="emit('openMod')"
           >
             <span class="hidden md:inline">Manage</span>
           </UButton>

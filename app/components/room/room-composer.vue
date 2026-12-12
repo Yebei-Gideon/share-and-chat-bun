@@ -14,9 +14,9 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'send-text', content: string): Promise<void> | void;
+  (e: 'sendText', content: string): Promise<void> | void;
   (e: 'sendFiles', payload: { files: File[]; caption: string; isFolder: boolean }): Promise<void> | void;
-  (e: 'cancel-reply'): void;
+  (e: 'cancelReply'): void;
   (e: 'typing', isTyping: boolean): void;
 }>();
 
@@ -130,7 +130,7 @@ async function handleComposerSubmit() {
       clearStagedFiles();
       await emit('sendFiles', { files: filesToSend, caption, isFolder: folderFlag });
     } else {
-      await emit('send-text', caption);
+      await emit('sendText', caption);
     }
     textInput.value = '';
   } finally {
@@ -194,7 +194,7 @@ async function handleComposerSubmit() {
           size="xs"
           class="rounded-none"
           aria-label="Cancel reply"
-          @click="emit('cancel-reply')"
+          @click="emit('cancelReply')"
         />
       </div>
 

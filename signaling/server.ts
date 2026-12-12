@@ -60,7 +60,7 @@ function broadcastPendingList(room: RoomState) {
 const port = Number(process.env.SIGNALING_PORT || 3001);
 
 Bun.serve({
-  host: '0.0.0.0',
+  hostname: '0.0.0.0',
   port,
   fetch(req, server) {
     const url = new URL(req.url);

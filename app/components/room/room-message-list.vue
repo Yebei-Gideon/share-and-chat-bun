@@ -25,7 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'reply', target: ReplyTarget): void;
   (e: 'delete', messageId: string): void;
-  (e: 'dm-user', userId: string): void;
+  (e: 'dmUser', userId: string): void;
 }>();
 
 const toast = useToast();
@@ -214,7 +214,7 @@ function buildMenuGroups(msg: ChatMessage): ContextMenuItem[][] {
     secondaryActions.push({
       label: `Direct Message @${msg.senderName}`,
       icon: 'i-heroicons-lock-closed',
-      onSelect: () => emit('dm-user', msg.senderId),
+      onSelect: () => emit('dmUser', msg.senderId),
     });
   }
   secondaryActions.push({
